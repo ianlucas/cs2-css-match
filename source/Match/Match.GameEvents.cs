@@ -25,4 +25,14 @@ public partial class Match
         );
         return HookResult.Continue;
     }
+
+    // Sent from the player_disconnect pre-hook, which the game fires before it removes the
+    // controller of a player that never joined a team (e.g. kicked while loading).
+    public HookResult OnPlayerDisconnect(EventPlayerDisconnect @event, GameEventInfo _)
+    {
+        var player = @event.Userid;
+        if (player != null && !player.IsBot)
+            Rules.SendEvent(OnPlayerDisconnectedEvent.Create(player));
+        return HookResult.Continue;
+    }
 }

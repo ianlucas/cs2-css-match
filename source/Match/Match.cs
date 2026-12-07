@@ -27,6 +27,7 @@ public partial class Match : BasePlugin
         RegisterListener<Listeners.OnTick>(OnTick);
         RegisterListener<Listeners.OnClientAuthorized>(OnClientAuthorized);
         RegisterListener<Listeners.OnClientDisconnect>(OnClientDisconnect);
+        RegisterEventHandler<EventPlayerDisconnect>(OnPlayerDisconnect, HookMode.Pre);
         RegisterEventHandler<EventPlayerChat>(OnPlayerChat);
         Natives.CCSPlayerController_ChangeTeam.Hook(OnChangeTeamPre, HookMode.Pre);
         Natives.CCSBotManager_MaintainBotQuota.Hook(OnMaintainBotQuotaPre, HookMode.Pre);

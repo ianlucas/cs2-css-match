@@ -69,9 +69,6 @@ public partial class Match
     {
         var player = Utilities.GetPlayerFromSlot(playerSlot);
         if (player != null && !player.IsBot)
-        {
             player.GetState()?.Handle = null;
-            Rules.SendEvent(OnPlayerDisconnectedEvent.Create(player));
-        }
     }
 }

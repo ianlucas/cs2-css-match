@@ -25,4 +25,12 @@ public partial class Match
         );
         return HookResult.Continue;
     }
+
+    public HookResult OnPlayerDisconnect(EventPlayerDisconnect @event, GameEventInfo _)
+    {
+        var player = @event.Userid;
+        if (player != null && !player.IsBot)
+            Rules.SendEvent(OnPlayerDisconnectedEvent.Create(player));
+        return HookResult.Continue;
+    }
 }

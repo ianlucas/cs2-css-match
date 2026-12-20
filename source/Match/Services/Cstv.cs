@@ -28,7 +28,7 @@ public static class Cstv
     {
         if (IsRecording())
         {
-            Stop();
+            Stop(restartBroadcast: false);
             Server.ExecuteCommand(info.GetCommandString);
             return HookResult.Stop;
         }
@@ -46,14 +46,26 @@ public static class Cstv
         Runtime.Log($"Demo recording started: {filename}");
     }
 
-    public static void Stop()
+    public static void Stop(bool restartBroadcast = true)
     {
         if (IsRecording())
         {
             Filename = null;
             Server.ExecuteCommand("tv_stoprecord");
             Runtime.Log("Demo recording stopped.");
+            if (restartBroadcast)
+                RestartBroadcast();
         }
+    }
+
+    public static bool IsBroadcasting() => ConVar<bool>.Find("tv_broadcast")?.Value == true;
+
+    private static void RestartBroadcast()
+    {
+        if (!IsEnabled() || !IsBroadcasting())
+            return;
+        ServerHelper.ExecuteCommand(["tv_broadcast 0", "tv_broadcast 1"]);
+        Runtime.Log("Broadcast restarted.");
     }
 
     public static string? GetFilename() => Filename;
@@ -68,7 +80,7 @@ public static class Cstv
                 "tv_record_immediate 1",
                 $"tv_delay {ConVars.TvDelay.Value}",
             ]);
-        else
+        else if (!IsBroadcasting())
             Server.ExecuteCommand("tv_enable 0");
     }
 }

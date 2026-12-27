@@ -72,7 +72,8 @@ public partial class LiveState : StartedMatchState
         );
         var localize = Runtime.Plugin.Localizer;
         PlayerHelper.PrintToChatAllRepeat(localize["match.live", Rules.GetChatPrefix()]);
-        Server.PrintToChatAll(localize["match.live_disclaimer", Rules.GetChatPrefix()]);
+        if (Rules.IsOvertimeEnabled)
+            Server.PrintToChatAll(localize["match.live_disclaimer", Rules.GetChatPrefix()]);
         Rules.ClearSurrenders();
         // Keeps recording to the same demo if there was a knife round.
         Cstv.Record(Rules.GetDemoFilename());

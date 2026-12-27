@@ -48,38 +48,47 @@ public partial class Match
             return HookResult.Stop;
         }
         var neededPerTeam = ConVars.PlayersNeededPerTeam.Value;
-        var teams = new List<(IEnumerable<CCSPlayerController>, string)>()
+        var teams = new[]
         {
-            (PlayerHelper.GetCT(), "ct"),
-            (PlayerHelper.GetT(), "t"),
+            (Team: CsTeam.CounterTerrorist, Players: PlayerHelper.GetCT().ToList()),
+            (Team: CsTeam.Terrorist, Players: PlayerHelper.GetT().ToList()),
         };
-        foreach (var (players, team) in teams)
-        {
-            int bots = 0;
-            int humans = 0;
-            CCSPlayerController? botToKick = null;
-            foreach (var player in players)
-                if (player.IsBot)
-                {
-                    bots++;
-                    botToKick ??= player;
-                }
-                else
-                    humans++;
-            if (bots + humans > neededPerTeam && botToKick != null)
-                botToKick.Kick(
-                    $"Kicked by match_bots' ConVar.",
-                    NetworkDisconnectionReason.NETWORK_DISCONNECT_KICKED
-                );
-            if (bots + humans < neededPerTeam)
-                Server.ExecuteCommand($"bot_add_{team}");
-        }
-        foreach (var player in PlayerHelper.GetSpectators())
-            if (player.IsBot)
-                player.Kick(
-                    "Kicked by match_bots' ConVar.",
-                    NetworkDisconnectionReason.NETWORK_DISCONNECT_KICKED
-                );
+        var botsToKick = PlayerHelper.GetSpectators().Where(p => p.IsBot).ToList();
+        foreach (var (_, players) in teams)
+            if (
+                players.Count > neededPerTeam
+                && players.Find(p => p.IsBot) is CCSPlayerController bot
+            )
+                botsToKick.Add(bot);
+        foreach (var bot in botsToKick)
+            bot.Kick(
+                "Kicked by match_bots' ConVar.",
+                NetworkDisconnectionReason.NETWORK_DISCONNECT_KICKED
+            );
+        // A kicked bot's controller stays in its slot until the next frame starts, and a bot added
+        // before that takes over the dying controller, which crashes the server.
+        if (botsToKick.Count > 0)
+            return HookResult.Stop;
+        var freeSlots = Server.MaxPlayers - PlayerHelper.GetOccupiedSlots();
+        foreach (var (team, players) in teams)
+            if (players.Count < neededPerTeam && freeSlots-- > 0)
+                AddBot(hook.GetParam<nint>(0), team);
         return HookResult.Stop;
+    }
+
+    // Unlike the bot_add commands, which are queued, this adds the bot right away, so nobody can
+    // disconnect between checking the slots and taking one.
+    private static void AddBot(nint botManager, CsTeam team)
+    {
+        const int anyWeaponType = 12;
+        const int defaultDifficulty = 4;
+        Natives.CCSBotManager_BotAddCommand.Invoke(
+            botManager,
+            (int)team,
+            0,
+            nint.Zero,
+            anyWeaponType,
+            defaultDifficulty
+        );
     }
 }

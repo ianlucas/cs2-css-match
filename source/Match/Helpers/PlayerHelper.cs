@@ -14,7 +14,7 @@ public static class PlayerHelper
 {
     public static CCSPlayerController? GetPlayerFromSteamID(ulong steamID)
     {
-        return GetAllPlayers().FirstOrDefault(p => p.SteamID == steamID);
+        return GetConnectedAndLoadingHumans().FirstOrDefault(p => p.SteamID == steamID);
     }
 
     public static IEnumerable<CCSPlayerController> GetAllPlayers()
@@ -42,34 +42,46 @@ public static class PlayerHelper
         return GetAllValidPlayers().Where(p => p.Team == CsTeam.Spectator);
     }
 
-    public static IEnumerable<CCSPlayerController> GetPlayersInTeams()
+    public static IEnumerable<CCSPlayerController> GetHumansInTeams()
     {
-        return GetActualPlayers()
+        return GetHumans()
             .Where(p =>
                 p.Pawn.Value?.TeamNum == (int)CsTeam.CounterTerrorist
                 || p.Pawn.Value?.TeamNum == (int)CsTeam.Terrorist
             );
     }
 
-    public static IEnumerable<CCSPlayerController> GetActualPlayers()
+    public static IEnumerable<CCSPlayerController> GetHumans()
     {
         return GetAllValidPlayers().Where(p => !p.IsBot);
     }
 
+    // `Utilities.GetPlayers` skips players still loading.
+    private static IEnumerable<CCSPlayerController> GetConnectedAndLoadingHumans()
+    {
+        return GetSlotControllers()
+            .Where(p => !p.IsBot && !p.IsHLTV && p.Connected != PlayerConnectedState.Disconnecting);
+    }
+
+    private static IEnumerable<CCSPlayerController> GetSlotControllers()
+    {
+        for (var slot = 0; slot < Server.MaxPlayers; slot++)
+            if (
+                Utilities.GetPlayerFromSlot(slot) is
+                {
+                    IsValid: true,
+                    Connected: PlayerConnectedState.Connected
+                        or PlayerConnectedState.Connecting
+                        or PlayerConnectedState.Reconnecting
+                        or PlayerConnectedState.Disconnecting
+                } player
+            )
+                yield return player;
+    }
+
     public static int GetOccupiedSlots()
     {
-        return Enumerable
-            .Range(0, Server.MaxPlayers)
-            .Count(slot =>
-                Utilities.GetPlayerFromSlot(slot)
-                    is {
-                        IsValid: true,
-                        Connected: PlayerConnectedState.Connected
-                            or PlayerConnectedState.Connecting
-                            or PlayerConnectedState.Reconnecting
-                            or PlayerConnectedState.Disconnecting
-                    }
-            );
+        return GetSlotControllers().Count();
     }
 
     public static void KickAllBots(string reason)
@@ -79,25 +91,13 @@ public static class PlayerHelper
                 player.Kick(reason, NetworkDisconnectionReason.NETWORK_DISCONNECT_KICKED);
     }
 
-    // `Utilities.GetPlayers` skips players still loading, but they have to go too.
-    public static void KickAllPlayers(string reason)
+    public static void KickAllHumans(string reason)
     {
-        for (var slot = 0; slot < Server.MaxPlayers; slot++)
-            if (
-                Utilities.GetPlayerFromSlot(slot) is
-                {
-                    IsValid: true,
-                    IsBot: false,
-                    IsHLTV: false,
-                    Connected: PlayerConnectedState.Connected
-                        or PlayerConnectedState.Connecting
-                        or PlayerConnectedState.Reconnecting
-                } player
-            )
-                player.Kick(
-                    reason,
-                    NetworkDisconnectionReason.NETWORK_DISCONNECT_REJECT_RESERVED_FOR_LOBBY
-                );
+        foreach (var player in GetConnectedAndLoadingHumans())
+            player.Kick(
+                reason,
+                NetworkDisconnectionReason.NETWORK_DISCONNECT_REJECT_RESERVED_FOR_LOBBY
+            );
     }
 
     public static void UpdateScoreboard()
@@ -106,11 +106,11 @@ public static class PlayerHelper
         @event.FireEvent(false);
     }
 
-    public static void RemovePlayerClans()
+    public static void ClearClans()
     {
         bool didUpdatePlayers = false;
-        foreach (var player in GetActualPlayers())
-            if (player.SetPlayerClan(""))
+        foreach (var player in GetHumans())
+            if (player.SetClan(""))
                 didUpdatePlayers = true;
         if (didUpdatePlayers)
             UpdateScoreboard();

@@ -6,7 +6,7 @@
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Modules.Events;
-using Match.Get5.Events;
+using Match.Events;
 
 namespace Match;
 
@@ -21,16 +21,34 @@ public partial class Match
         if (message.Length == 0)
             return HookResult.Continue;
         Rules.SendEvent(
-            OnPlayerSayEvent.Create(player, @event.Teamonly ? "say_team" : "say", message)
+            PlayerSayEvent.Create(player, @event.Teamonly ? "say_team" : "say", message)
         );
+        return HookResult.Continue;
+    }
+
+    // Steam can authorize players before they have a controller, so what `OnClientAuthorized` does with
+    // it is made sure of here.
+    public HookResult OnPlayerConnectFull(EventPlayerConnectFull @event, GameEventInfo _)
+    {
+        var player = @event.Userid;
+        if (player == null || player.IsBot)
+            return HookResult.Continue;
+        if (Rules.IsClosed)
+            RejectPlayer(player);
+        else
+            player.GetState()?.Handle = player;
         return HookResult.Continue;
     }
 
     public HookResult OnPlayerDisconnect(EventPlayerDisconnect @event, GameEventInfo _)
     {
         var player = @event.Userid;
-        if (player != null && !player.IsBot)
-            Rules.SendEvent(OnPlayerDisconnectedEvent.Create(player));
+        if (player == null)
+            return HookResult.Continue;
+        if (!player.IsBot)
+            Rules.SendEvent(PlayerDisconnectedEvent.Create(player));
+        // The states react to this event too, and need to know that the player is gone.
+        player.GetState()?.Handle = null;
         return HookResult.Continue;
     }
 }

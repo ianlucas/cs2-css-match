@@ -12,7 +12,7 @@ namespace Match;
 
 public static class Cstv
 {
-    public static string? Filename { get; set; }
+    public static string? Filename { get; private set; }
 
     public static void Initialize()
     {
@@ -68,11 +68,9 @@ public static class Cstv
         Runtime.Log("Broadcast restarted.");
     }
 
-    public static string? GetFilename() => Filename;
-
     public static bool IsEnabled() => ConVar<bool>.Find("tv_enable")?.Value == true;
 
-    public static void Set(bool value)
+    public static void SetEnabled(bool value)
     {
         if (value)
             ServerHelper.ExecuteCommand([

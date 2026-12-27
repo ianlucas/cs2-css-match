@@ -8,9 +8,8 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
-using CounterStrikeSharp.API.Modules.Admin;
 using CounterStrikeSharp.API.Modules.Commands;
-using Match.Get5.Events;
+using Match.Events;
 
 namespace Match;
 
@@ -133,7 +132,7 @@ public partial class LiveState
                 force: true
             );
             PrepareForRestore(int.Parse(match.Groups[1].Value));
-            Rules.SendEvent(OnBackupRestoreEvent.Create(path));
+            Rules.SendEvent(BackupRestoredEvent.Create(path));
         }
         else
             Runtime.Log(
@@ -145,7 +144,7 @@ public partial class LiveState
 
     public void OnRestoreCommand(CCSPlayerController? player, CommandInfo info)
     {
-        if (player != null && !AdminManager.PlayerHasPermissions(player, "@css/config"))
+        if (!info.IsSentByAdmin())
             return;
         if (info.ArgCount != 2)
         {
@@ -163,13 +162,13 @@ public partial class LiveState
                 message: Runtime.Plugin.Localizer[
                     "match.admin_restore",
                     Rules.GetChatPrefix(true),
-                    player?.PlayerName ?? "Console"
+                    info.GetSenderName()
                 ]
             );
             // Besides a missing file, `mp_backup_restore_load_file` only fails without the
             // `-allow_round_backup_files` launch option, which saving the file also needed.
             PrepareForRestore(roundAsInt);
-            Rules.SendEvent(OnBackupRestoreEvent.Create(filename));
+            Rules.SendEvent(BackupRestoredEvent.Create(filename));
             Server.ExecuteCommand(
                 $"mp_backup_restore_load_file \"{Rules.GetGameBackupPrefix()}_round{round}.txt\""
             );

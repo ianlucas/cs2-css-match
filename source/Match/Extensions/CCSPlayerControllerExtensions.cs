@@ -13,7 +13,7 @@ public static class CCSPlayerControllerExtensions
 {
     extension(CCSPlayerController self)
     {
-        public bool SetPlayerClan(string clan)
+        public bool SetClan(string clan)
         {
             if (self.Clan != clan)
             {

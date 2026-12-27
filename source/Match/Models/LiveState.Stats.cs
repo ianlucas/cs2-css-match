@@ -8,7 +8,7 @@ using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Entities.Constants;
 using CounterStrikeSharp.API.Modules.Utils;
-using Match.Get5.Events;
+using Match.Events;
 
 namespace Match;
 
@@ -43,7 +43,7 @@ public partial class LiveState
         if (_isRestoring)
         {
             if (_restoreRound == 0)
-                Rules.ResetAllPlayerAndTeamStats();
+                Rules.ResetStats();
             else
                 RestoreStats(_restoreRound);
             _isRestoring = false;
@@ -222,7 +222,7 @@ public partial class LiveState
             }
         }
         Rules.SendEvent(
-            OnPlayerDeathEvent.Create(
+            PlayerDeathEvent.Create(
                 player: victimState,
                 attackerState,
                 assisterState,
@@ -249,7 +249,7 @@ public partial class LiveState
         if (playerState != null)
         {
             playerState.Stats.BombPlants += 1;
-            Rules.SendEvent(OnBombPlantedEvent.Create(playerState, site: _lastPlantedBombZone));
+            Rules.SendEvent(BombPlantedEvent.Create(playerState, site: _lastPlantedBombZone));
         }
         return HookResult.Continue;
     }
@@ -279,11 +279,7 @@ public partial class LiveState
                 bombTimeRemaining = 0;
             }
             Rules.SendEvent(
-                OnBombDefusedEvent.Create(
-                    playerState,
-                    site: _lastPlantedBombZone,
-                    bombTimeRemaining
-                )
+                BombDefusedEvent.Create(playerState, site: _lastPlantedBombZone, bombTimeRemaining)
             );
         }
         return HookResult.Continue;
@@ -295,7 +291,7 @@ public partial class LiveState
         if (playerState != null)
         {
             playerState.Stats.MVPs += 1;
-            Rules.SendEvent(OnPlayerBecameMVPEvent.Create(playerState, reason: @event.Reason));
+            Rules.SendEvent(PlayerBecameMVPEvent.Create(playerState, reason: @event.Reason));
         }
         return HookResult.Continue;
     }
@@ -439,8 +435,8 @@ public partial class LiveState
             }
         }
         WriteStatsBackupToDisk(completedRounds);
-        Rules.SendEvent(OnRoundEndEvent.Create(winner: winnerTeam, reason: @event.Reason));
-        Rules.SendEvent(OnRoundStatsUpdatedEvent.Create());
+        Rules.SendEvent(RoundEndEvent.Create(winner: winnerTeam, reason: @event.Reason));
+        Rules.SendEvent(RoundStatsUpdatedEvent.Create());
         return HookResult.Continue;
     }
 }

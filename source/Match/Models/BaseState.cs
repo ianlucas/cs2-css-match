@@ -10,10 +10,9 @@ using CounterStrikeSharp.API.Modules.Memory.DynamicFunctions;
 
 namespace Match;
 
-public class BaseState
+public abstract class BaseState
 {
-    public virtual string Name { get; set; } = "default_state";
-    protected bool _matchCancelled = false;
+    public abstract string Name { get; }
     private readonly List<Action> _commands = [];
     private readonly List<Action> _commandListeners = [];
     private readonly List<Action> _gameEvents = [];

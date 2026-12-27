@@ -16,15 +16,12 @@ public partial class Match
     public HookResult OnChangeTeamPre(DynamicHook hook)
     {
         var controller = hook.GetParam<CCSPlayerController>(0);
-        if (controller.IsValid && !controller.IsBot && Rules.AreTeamsLocked())
+        if (controller.IsValid && !controller.IsBot && Rules.AreTeamsLocked)
         {
-            var playerState = controller.GetState();
-            var team = hook.GetParam<int>(1);
-            var lockedTeam =
-                playerState != null ? (int)playerState.Team.CurrentTeam : (int)CsTeam.Spectator;
-            if (team != lockedTeam)
+            var team = (int)Rules.GetLockedTeam(controller.GetState());
+            if (hook.GetParam<int>(1) != team)
             {
-                hook.SetParam(1, lockedTeam);
+                hook.SetParam(1, team);
                 return HookResult.Changed;
             }
         }
@@ -35,14 +32,15 @@ public partial class Match
     {
         if (!ConVars.IsBots.Value)
         {
-            if (DidKickBots)
+            if (_didKickBots)
                 return HookResult.Stop;
             PlayerHelper.KickAllBots("Kicked by match_bots' ConVar.");
-            DidKickBots = true;
+            _didKickBots = true;
             return HookResult.Stop;
         }
-        var connectedHumans = PlayerHelper.GetActualPlayers();
-        if (!connectedHumans.Any() && Rules.State is ReadyupWarmupState or SeriesEndedState)
+        var isWaitingForPlayers =
+            Rules.State is ReadyupWarmupState && !PlayerHelper.GetHumans().Any();
+        if (Rules.State is IdleState || isWaitingForPlayers)
         {
             PlayerHelper.KickAllBots("Kicked by match_bots' ConVar.");
             return HookResult.Stop;

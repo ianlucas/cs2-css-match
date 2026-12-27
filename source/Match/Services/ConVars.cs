@@ -10,6 +10,18 @@ namespace Match;
 
 public static class ConVars
 {
+    public static readonly FakeConVar<string> Mode = new(
+        "match_mode",
+        "How matches start: \"scrim\" when players ready up, \"reserved\" only through match_load.",
+        "scrim"
+    );
+
+    public static readonly FakeConVar<bool> IsReservedKickIdle = new(
+        "match_reserved_kick_idle",
+        "Keep players out of a reserved server while no match is loaded.",
+        true
+    );
+
     public static readonly FakeConVar<string> ChatPrefix = new(
         "match_chat_prefix",
         "Prefix displayed before chat messages.",
@@ -29,7 +41,7 @@ public static class ConVars
     );
 
     public static readonly FakeConVar<string> ServerId = new(
-        "get5_server_id",
+        "match_server_id",
         "Unique identifier for this server.",
         ""
     );
@@ -88,21 +100,9 @@ public static class ConVars
         false
     );
 
-    public static readonly FakeConVar<bool> IsMatchmaking = new(
-        "match_matchmaking",
-        "Enable matchmaking mode.",
-        false
-    );
-
-    public static readonly FakeConVar<bool> IsMatchmakingKick = new(
-        "match_matchmaking_kick",
-        "Kick players who are not part of the current match.",
-        true
-    );
-
-    public static readonly FakeConVar<int> MatchmakingReadyTimeout = new(
-        "match_matchmaking_ready_timeout",
-        "Time in seconds for players to ready up.",
+    public static readonly FakeConVar<int> ReadyTimeout = new(
+        "match_ready_timeout",
+        "Time in seconds for the players of a loaded match to ready up.",
         300
     );
 
@@ -155,19 +155,19 @@ public static class ConVars
     );
 
     public static readonly FakeConVar<string> RemoteLogUrl = new(
-        "get5_remote_log_url",
+        "match_remote_log_url",
         "URL endpoint for sending match events.",
         ""
     );
 
     public static readonly FakeConVar<string> RemoteLogHeaderKey = new(
-        "get5_remote_log_header_key",
+        "match_remote_log_header_key",
         "Header key name for remote logging requests.",
         ""
     );
 
     public static readonly FakeConVar<string> RemoteLogHeaderValue = new(
-        "get5_remote_log_header_value",
+        "match_remote_log_header_value",
         "Header value for remote logging requests.",
         ""
     );

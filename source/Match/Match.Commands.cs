@@ -6,11 +6,9 @@
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Core.Attributes.Registration;
-using CounterStrikeSharp.API.Modules.Admin;
 using CounterStrikeSharp.API.Modules.Commands;
 using CounterStrikeSharp.API.Modules.Utils;
-using Match.Get5;
-using Match.Get5.Events;
+using Match.Events;
 
 namespace Match;
 
@@ -20,15 +18,15 @@ public partial class Match
         "match_status",
         "Display the current match status, including state, teams, and players."
     )]
-    public void OnMatchStatusCommand(CCSPlayerController? caller, CommandInfo _)
+    public void OnMatchStatusCommand(CCSPlayerController? caller, CommandInfo info)
     {
-        if (caller != null && !AdminManager.PlayerHasPermissions(caller, "@css/config"))
+        if (!info.IsSentByAdmin())
             return;
         var message = "[MatchPlugin Status]\n\n";
+        message += $"Mode: {(Rules.IsReserved ? "reserved" : "scrim")}\n";
         message += $"State: {Rules.State.GetType().Name}\n";
         message += $"Id: {Rules.Id ?? "(No ID)"}\n";
-        message += $"Loaded from file?: {Rules.IsLoadedFromFile}\n";
-        message += $"Is matchmaking?: {Rules.IsMatchmaking()}\n";
+        message += $"Loaded from file?: {Rules.IsMatchLoaded}\n";
         message += "\n";
         foreach (var team in Rules.Teams)
         {
@@ -40,19 +38,14 @@ public partial class Match
                 message += $"{player.Name}";
                 if (team.InGameLeader == player)
                     message += "[L]";
-                if (player.Handle != null)
+                message += player.Handle?.Team switch
                 {
-                    var playerTeam = player.Handle.Team switch
-                    {
-                        CsTeam.Terrorist => "Terrorist",
-                        CsTeam.CounterTerrorist => "CT",
-                        CsTeam.Spectator => "Spectator",
-                        _ => $"Other={player.Handle.Team}",
-                    };
-                    message += $" ({playerTeam})";
-                }
-                else
-                    message += " (Disconnected)";
+                    null => " (Disconnected)",
+                    CsTeam.Terrorist => " (Terrorist)",
+                    CsTeam.CounterTerrorist => " (CT)",
+                    CsTeam.Spectator => " (Spectator)",
+                    var other => $" (Other={other})",
+                };
                 message += "\n";
             }
         }
@@ -60,142 +53,78 @@ public partial class Match
         Console.WriteLine(message);
     }
 
-    [ConsoleCommand("css_start", "Force start the match, marking all connected players as ready.")]
-    public void OnStartCommand(CCSPlayerController? caller, CommandInfo _)
-    {
-        if (caller != null && !AdminManager.PlayerHasPermissions(caller, "@css/config"))
-            return;
-        if (Rules.State is not ReadyupWarmupState)
-            return;
-        if (!Rules.IsLoadedFromFile)
-        {
-            foreach (var player in PlayerHelper.GetPlayersInTeams())
-            {
-                var playerState = player.GetState();
-                if (playerState == null)
-                {
-                    var team = Rules.GetTeam(player.Team);
-                    if (team == null)
-                        player.ChangeTeam(CsTeam.Spectator);
-                    else
-                    {
-                        playerState = new(player.SteamID, player.PlayerName, team, player);
-                        team.AddPlayer(playerState);
-                    }
-                }
-                if (playerState != null)
-                    playerState.IsReady = true;
-            }
-            Rules.Setup();
-        }
-        else
-            foreach (var player in Rules.GetAllPlayers())
-                player.IsReady = true;
-        Runtime.Log(
-            sendToChat: true,
-            message: Localizer[
-                "match.admin_start",
-                Rules.GetChatPrefix(true),
-                caller?.PlayerName ?? "Console"
-            ]
-        );
-        Rules.SetState(ConVars.IsKnifeRoundEnabled.Value ? new KnifeRoundState() : new LiveState());
-    }
-
     [ConsoleCommand("css_map", "Change to the specified map (must start with \"de_\").")]
-    public void OnMapCommand(CCSPlayerController? caller, CommandInfo info)
+    public void OnMapCommand(CCSPlayerController? _, CommandInfo info)
     {
-        if (caller != null && !AdminManager.PlayerHasPermissions(caller, "@css/config"))
+        if (!info.IsSentByAdmin() || info.ArgCount != 2 || Rules.IsSeriesStarted)
             return;
-        if (info.ArgCount != 2)
-            return;
-        var mapname = info.GetArg(1).ToLower().Trim();
-        if (!mapname.StartsWith("de_"))
-            return;
-        if (Rules.AreTeamsLocked())
+        var mapName = info.GetArg(1).ToLower().Trim();
+        if (!mapName.StartsWith("de_"))
             return;
         Runtime.Log(
             sendToChat: true,
-            message: Localizer[
-                "match.admin_map",
-                Rules.GetChatPrefix(true),
-                caller?.PlayerName ?? "Console"
-            ]
+            message: Localizer["match.admin_map", Rules.GetChatPrefix(true), info.GetSenderName()]
         );
-        Server.ExecuteCommand($"changelevel {mapname}");
+        Server.ExecuteCommand($"changelevel {mapName}");
     }
 
     [ConsoleCommand("css_restart", "Reset and restart the match plugin.")]
-    public void OnRestartCommand(CCSPlayerController? caller, CommandInfo _)
+    public void OnRestartCommand(CCSPlayerController? _, CommandInfo info)
     {
-        if (caller != null && !AdminManager.PlayerHasPermissions(caller, "@css/config"))
+        if (!info.IsSentByAdmin())
             return;
         Runtime.Log(
             sendToChat: true,
             message: Localizer[
                 "match.admin_restart",
                 Rules.GetChatPrefix(true),
-                caller?.PlayerName ?? "Console"
+                info.GetSenderName()
             ]
         );
-        Rules.Reset();
-        Rules.SetState(new NoneState());
+        Rules.WaitForNextMatch();
     }
 
     [ConsoleCommand("match_load", "Load a match configuration from a JSON file.")]
-    [ConsoleCommand("get5_loadmatch", "Load a match configuration from a JSON file.")]
-    public void OnMatchLoadCommand(CCSPlayerController? caller, CommandInfo info)
+    public void OnMatchLoadCommand(CCSPlayerController? _, CommandInfo info)
     {
-        if (caller != null && !AdminManager.PlayerHasPermissions(caller, "@css/config"))
+        if (!info.IsSentByAdmin() || info.ArgCount != 2)
             return;
-        if (Rules.State is not (ReadyupWarmupState or SeriesEndedState))
-            return;
-        if (info.ArgCount != 2)
-            return;
-        var name = info.GetArg(1).Trim();
-        var file = Get5Match.Read(name);
-        if (file.Error != null)
-            Rules.SendEvent(OnLoadMatchConfigFailedEvent.Create(reason: file.Error));
-        var match = file.Contents;
-        if (match == null || file.Path == null)
-            return;
-        Rules.SendEvent(OnPreLoadMatchConfigEvent.Create(filename: file.Path));
-        Rules.Reset();
-        Rules.IsLoadedFromFile = true;
-        Rules.Id = match.Matchid;
-        Rules.IsClinchSeries = match.ClinchSeries ?? true;
-        // Maps
-        var maplist = match.Maplist.Get();
-        if (maplist != null)
-            foreach (var mapName in maplist)
-                Rules.AddMap(mapName);
-        else
+        if (!Rules.IsReserved)
         {
-            Rules.Reset();
+            FailMatchLoad(info, "Matches can only be loaded when match_mode is \"reserved\".");
             return;
         }
-        // Teams
-        Rules.Team1.StartingTeam = CsTeam.Terrorist;
-        Rules.Team2.StartingTeam = CsTeam.CounterTerrorist;
-        for (var index = 0; index < Rules.Teams.Count; index++)
+        if (Rules.State is not (IdleState or ReadyupWarmupState))
         {
-            var teamSchema = (index == 0 ? match.Team1 : match.Team2)?.Get();
-            if (teamSchema == null)
-                continue;
-            ulong? leaderId = ulong.TryParse(teamSchema.Leaderid, out ulong li) ? li : null;
-            Rules.ConfigureTeamFromSchema(index, teamSchema, leaderId);
+            FailMatchLoad(info, "A match is already being played.");
+            return;
         }
-        if (match.Cvars != null)
-            foreach (var (key, value) in match.Cvars)
-            {
-                var cmd = $"{key} {value}";
-                Runtime.Log($"Executing command: {cmd}");
-                Server.ExecuteCommand(cmd);
-            }
-        Server.NextWorldUpdate(() =>
+        var path = MatchConfig.ResolvePath(info.GetArg(1).Trim());
+        MatchConfig config;
+        try
         {
-            Rules.Setup();
-            Rules.SetState(new ReadyupWarmupState());
-        });
+            config = MatchConfig.Read(path);
+        }
+        catch (Exception ex)
+        {
+            FailMatchLoad(info, ex.Message);
+            return;
+        }
+        Rules.SendEvent(PreLoadMatchConfigEvent.Create(filename: path));
+        foreach (var (name, value) in config.Cvars ?? [])
+        {
+            var command = $"{name} {value}";
+            Runtime.Log($"Executing command: {command}");
+            Server.ExecuteCommand(command);
+        }
+        // The commands above only run on the next frame.
+        Server.NextWorldUpdate(() => Rules.LoadMatch(config));
+    }
+
+    private static void FailMatchLoad(CommandInfo info, string reason)
+    {
+        Runtime.Log($"Failed to load match: {reason}", force: true);
+        info.ReplyToCommand($"Failed to load match: {reason}");
+        Rules.SendEvent(LoadMatchConfigFailedEvent.Create(reason));
     }
 }

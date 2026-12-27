@@ -5,149 +5,136 @@
 
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
-using CounterStrikeSharp.API.Modules.Admin;
 using CounterStrikeSharp.API.Modules.Commands;
 using CounterStrikeSharp.API.Modules.Utils;
-using Match.Get5.Events;
+using Match.Events;
 
 namespace Match;
 
 public partial class LiveState
 {
-    private bool _wasPaused = false;
-    private string _wasPausedType = "";
-    private PlayerTeam? _teamWhichPaused = null;
+    // The pause the game is in, if any.
+    private (PlayerTeam? Team, string Type)? _pause = null;
 
-    public void CheckPauseEvents()
+    // The team that asked for a friendly pause, which the game only starts on the next freeze time.
+    private PlayerTeam? _friendlyPauseTeam = null;
+
+    public void DetectPauseChange()
     {
         var gameRules = EntityHelper.GetGameRules();
         if (gameRules == null || !gameRules.FreezePeriod)
             return;
-        var isTeamPaused = gameRules.TerroristTimeOutActive || gameRules.CTTimeOutActive;
-        var isTechnicalPaused = gameRules.TechnicalTimeOut;
-        var isMatchPaused = gameRules.MatchWaitingForResume;
-        var isPaused = isTeamPaused || isTechnicalPaused || isMatchPaused;
-        var didPauseStateChange = _wasPaused != isPaused;
-        if (didPauseStateChange)
+        (PlayerTeam?, string)? pause =
+            gameRules.TerroristTimeOutActive
+                ? (Rules.GetTeamByCurrentSide(CsTeam.Terrorist), "team")
+            : gameRules.CTTimeOutActive
+                ? (Rules.GetTeamByCurrentSide(CsTeam.CounterTerrorist), "team")
+            : gameRules.TechnicalTimeOut ? (null, "technical")
+            : !gameRules.MatchWaitingForResume ? null
+            : _friendlyPauseTeam != null ? (_friendlyPauseTeam, "tactical")
+            : (null, "admin");
+        if (pause.HasValue == _pause.HasValue)
+            return;
+        if (pause is (var team, var type))
         {
-            if (isPaused)
-            {
-                CsTeam? sideWhichPaused =
-                    gameRules.TerroristTimeOutActive ? CsTeam.Terrorist
-                    : gameRules.CTTimeOutActive ? CsTeam.CounterTerrorist
-                    : null;
-                var teamWhichPaused =
-                    sideWhichPaused != null
-                        ? Rules.Team1.CurrentTeam == sideWhichPaused
-                            ? Rules.Team1
-                            : Rules.Team2.Opposition
-                        : null;
-                var pauseType =
-                    isTeamPaused ? "team"
-                    : isTechnicalPaused ? "technical"
-                    : "admin";
-                if (teamWhichPaused != null)
-                    Server.PrintToChatAll(
-                        Runtime.Plugin.Localizer[
-                            "match.pause_start",
-                            Rules.GetChatPrefix(),
-                            teamWhichPaused.FormattedName
-                        ]
-                    );
-                Rules.SendEvent(OnMatchPausedEvent.Create(team: teamWhichPaused, pauseType));
-                Rules.SendEvent(OnPauseBeganEvent.Create(team: teamWhichPaused, pauseType));
-                _teamWhichPaused = teamWhichPaused;
-                _wasPausedType = pauseType;
-            }
-            else
-                Rules.SendEvent(
-                    OnMatchUnpausedEvent.Create(team: _teamWhichPaused, pauseType: _wasPausedType)
-                );
+            // A friendly pause was already announced when the team asked for it.
+            if (type != "tactical")
+                AnnouncePause(team, type);
+            Rules.SendEvent(PauseBeganEvent.Create(team, type));
         }
-        _wasPaused = isPaused;
+        else if (_pause is (var pausedTeam, var pausedType))
+            Rules.SendEvent(MatchUnpausedEvent.Create(pausedTeam, pausedType));
+        _pause = pause;
+    }
+
+    private static void AnnouncePause(PlayerTeam? team, string pauseType)
+    {
+        if (team != null)
+            Server.PrintToChatAll(
+                Runtime.Plugin.Localizer[
+                    "match.pause_start",
+                    Rules.GetChatPrefix(),
+                    team.DisplayName
+                ]
+            );
+        Rules.SendEvent(MatchPausedEvent.Create(team, pauseType));
     }
 
     public void OnPauseCommand(CCSPlayerController? player, CommandInfo _)
     {
-        var playerState = player?.GetState();
-        if (playerState != null)
+        var team = player?.GetState()?.Team;
+        if (team == null)
+            return;
+        if (!ConVars.IsFriendlyPause.Value)
         {
-            if (ConVars.IsFriendlyPause.Value)
-            {
-                if (EntityHelper.GetGameRules()?.MatchWaitingForResume == true)
-                    return;
-                Rules.ClearAllTeamUnpauseFlags();
-                Server.PrintToChatAll(
-                    Runtime.Plugin.Localizer[
-                        "match.pause_start",
-                        Rules.GetChatPrefix(),
-                        playerState.Team.FormattedName
-                    ]
-                );
-                Server.ExecuteCommand("mp_pause_match");
-                Rules.SendEvent(
-                    OnMatchPausedEvent.Create(team: playerState.Team, pauseType: "tactical")
-                );
-                return;
-            }
             player?.ExecuteClientCommandFromServer("callvote StartTimeOut");
-        }
-    }
-
-    public void OnUnpauseCommand(CCSPlayerController? player, CommandInfo _)
-    {
-        var playerState = player?.GetState();
-        if (
-            playerState != null
-            && ConVars.IsFriendlyPause.Value
-            && EntityHelper.GetGameRules()?.MatchWaitingForResume == true
-        )
-        {
-            var askedForUnpause = playerState.Team.IsUnpauseMatch;
-            playerState.Team.IsUnpauseMatch = true;
-            if (!Rules.AreAllTeamsReadyToUnpause())
-            {
-                if (!askedForUnpause)
-                    Timers.SetEveryChatInterval("FriendlyUnpauseInstructions", () =>
-                        Server.PrintToChatAll(
-                            Runtime.Plugin.Localizer[
-                                "match.pause_unpause1",
-                                Rules.GetChatPrefix(),
-                                playerState.Team.FormattedName,
-                                playerState.Team.Opposition.FormattedName
-                            ]
-                        )
-                    );
-                return;
-            }
-            else
-                Server.PrintToChatAll(
-                    Runtime.Plugin.Localizer[
-                        "match.pause_unpause2",
-                        Rules.GetChatPrefix(),
-                        playerState.Team.FormattedName
-                    ]
-                );
-            Timers.Clear("FriendlyUnpauseInstructions");
-            Server.ExecuteCommand("mp_unpause_match");
             return;
         }
-        if (
-            player == null
-            || (player != null && AdminManager.PlayerHasPermissions(player, "@css/config"))
-        )
+        if (IsWaitingForResume())
+            return;
+        Rules.ClearUnpauseRequests();
+        _friendlyPauseTeam = team;
+        AnnouncePause(team, "tactical");
+        Server.ExecuteCommand("mp_pause_match");
+    }
+
+    public void OnUnpauseCommand(CCSPlayerController? player, CommandInfo info)
+    {
+        var team = player?.GetState()?.Team;
+        if (team != null && ConVars.IsFriendlyPause.Value && IsWaitingForResume())
+            RequestUnpause(team);
+        else if (info.IsSentByAdmin())
         {
             Runtime.Log(
                 sendToChat: true,
                 message: Runtime.Plugin.Localizer[
                     "match.admin_unpause",
                     Rules.GetChatPrefix(true),
-                    player?.PlayerName ?? "Console"
+                    info.GetSenderName()
                 ]
             );
-            Timers.Clear("FriendlyUnpauseInstructions");
-            Server.ExecuteCommand("mp_unpause_match");
-            return;
+            Unpause();
         }
     }
+
+    // A friendly pause ends once both teams ask for it.
+    private void RequestUnpause(PlayerTeam team)
+    {
+        if (team.HasRequestedUnpause)
+            return;
+        team.HasRequestedUnpause = true;
+        if (team.Opposition.HasRequestedUnpause)
+        {
+            Server.PrintToChatAll(
+                Runtime.Plugin.Localizer[
+                    "match.pause_unpause2",
+                    Rules.GetChatPrefix(),
+                    team.DisplayName
+                ]
+            );
+            Unpause();
+            return;
+        }
+        Timers.SetEveryChatInterval("FriendlyUnpauseInstructions", () =>
+            Server.PrintToChatAll(
+                Runtime.Plugin.Localizer[
+                    "match.pause_unpause1",
+                    Rules.GetChatPrefix(),
+                    team.DisplayName,
+                    team.Opposition.DisplayName
+                ]
+            )
+        );
+    }
+
+    private void Unpause()
+    {
+        _friendlyPauseTeam = null;
+        Rules.ClearUnpauseRequests();
+        Timers.Clear("FriendlyUnpauseInstructions");
+        Server.ExecuteCommand("mp_unpause_match");
+    }
+
+    private static bool IsWaitingForResume() =>
+        EntityHelper.GetGameRules()?.MatchWaitingForResume == true;
 }

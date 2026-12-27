@@ -6,20 +6,15 @@
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Modules.Commands;
-using Match.Get5.Events;
+using Match.Events;
 
 namespace Match;
 
-public class KnifeVoteWarmupState : WarmupState
+public class KnifeVoteWarmupState : StartedMatchState
 {
     public override string Name => "waiting_for_knife_decision";
     public static readonly List<string> StayCmds = ["css_stay", "css_ficar"];
     public static readonly List<string> SwitchCmds = ["css_switch", "css_trocar"];
-    public static readonly List<KnifeRoundVote> KnifeRoundVotes =
-    [
-        KnifeRoundVote.Stay,
-        KnifeRoundVote.Switch,
-    ];
 
     public override void Load()
     {
@@ -37,9 +32,8 @@ public class KnifeVoteWarmupState : WarmupState
         );
         Timers.SetEveryChatInterval("KnifeVoteInstructions", SendKnifeVoteInstructions);
         Timers.Set("KnifeVoteTimeout", ConVars.KnifeVoteTimeout.Value - 1, OnKnifeVoteTimeout);
-        Rules.ResetAllKnifeRoundVotes();
         Runtime.Log("Executing knife vote warmup");
-        Config.ExecWarmup(warmupTime: ConVars.KnifeVoteTimeout.Value, isLockTeams: true);
+        EnterWarmup(warmupTime: ConVars.KnifeVoteTimeout.Value);
     }
 
     public HookResult OnPlayerTeamPre(EventPlayerTeam @event, GameEventInfo _)
@@ -56,87 +50,63 @@ public class KnifeVoteWarmupState : WarmupState
                 Runtime.Plugin.Localizer[
                     "match.knife_vote",
                     Rules.GetChatPrefix(),
-                    team.FormattedName,
+                    team.DisplayName,
                     leader.Name
                 ]
             );
     }
 
-    public void OnStayCommand(CCSPlayerController? player, CommandInfo _)
-    {
-        var playerState = player?.GetState();
-        if (playerState != null)
-        {
-            Runtime.Log($"{player?.PlayerName} voted !stay.");
-            playerState.KnifeRoundVote = KnifeRoundVote.Stay;
-            CheckLeaderVote();
-        }
-    }
+    public void OnStayCommand(CCSPlayerController? player, CommandInfo _) =>
+        OnVote(player, KnifeRoundVote.Stay);
 
-    public void OnSwitchCommand(CCSPlayerController? player, CommandInfo _)
-    {
-        var playerState = player?.GetState();
-        if (playerState != null)
-        {
-            Runtime.Log($"{player?.PlayerName} voted !switch.");
-            playerState.KnifeRoundVote = KnifeRoundVote.Switch;
-            CheckLeaderVote();
-        }
-    }
+    public void OnSwitchCommand(CCSPlayerController? player, CommandInfo _) =>
+        OnVote(player, KnifeRoundVote.Switch);
 
-    public void CheckLeaderVote()
+    private static void OnVote(CCSPlayerController? sender, KnifeRoundVote vote)
     {
-        var team = Rules.KnifeRoundWinner;
-        if (team != null)
-            foreach (var vote in KnifeRoundVotes)
-                if (
-                    team.Players.Any(p =>
-                        p.KnifeRoundVote == vote && p.SteamID == team.InGameLeader?.SteamID
-                    )
-                )
-                {
-                    Runtime.Log("Team leader has chosen a side.");
-                    ProcessKnifeVote(vote);
-                    return;
-                }
+        // Only the leader of the winning team decides.
+        var player = sender?.GetState();
+        if (player != null && player == Rules.KnifeRoundWinner?.InGameLeader)
+            ApplyKnifeDecision(vote);
     }
 
     public void OnKnifeVoteTimeout()
     {
-        Runtime.Log("Knife vote timed out");
-        ProcessKnifeVote(KnifeRoundVote.None);
+        ApplyKnifeDecision(KnifeRoundVote.None);
     }
 
-    public void ProcessKnifeVote(KnifeRoundVote decision)
+    private static void ApplyKnifeDecision(KnifeRoundVote decision)
     {
-        Runtime.Log($"Processing knife vote decision: {decision}");
-        var winnerTeam = Rules.KnifeRoundWinner;
-        if (winnerTeam == null)
-            return;
-        if (decision != KnifeRoundVote.None)
+        Runtime.Log($"Knife round decision: {decision}");
+        if (Rules.KnifeRoundWinner is PlayerTeam winner)
         {
-            var localize = Runtime.Plugin.Localizer;
-            var decisionLabel = localize[
-                decision == KnifeRoundVote.Switch
-                    ? "match.knife_decision_switch"
-                    : "match.knife_decision_stay"
-            ];
-            Server.PrintToChatAll(
-                localize[
-                    "match.knife_decision",
-                    Rules.GetChatPrefix(),
-                    winnerTeam.FormattedName,
-                    decisionLabel
-                ]
-            );
+            if (decision != KnifeRoundVote.None)
+                AnnounceKnifeDecision(winner, decision);
+            if (decision == KnifeRoundVote.Switch)
+            {
+                Rules.SwapStartingSides();
+                EntityHelper.GetGameRules()?.HandleSwapTeams();
+            }
+            Rules.SendEvent(SidePickedEvent.Create(team: winner));
+            Rules.SendEvent(KnifeRoundWonEvent.Create(team: winner, decision));
         }
-        if (decision == KnifeRoundVote.Switch)
-        {
-            Rules.SwapTeamSides();
-            EntityHelper.GetGameRules()?.HandleSwapTeams();
-        }
-        Rules.SendEvent(OnSidePickedEvent.Create(team: winnerTeam));
-        Rules.SendEvent(OnKnifeRoundWonEvent.Create(team: winnerTeam, decision));
         Rules.SetState(new LiveState());
+    }
+
+    private static void AnnounceKnifeDecision(PlayerTeam winner, KnifeRoundVote decision)
+    {
+        var localize = Runtime.Plugin.Localizer;
+        Server.PrintToChatAll(
+            localize[
+                "match.knife_decision",
+                Rules.GetChatPrefix(),
+                winner.DisplayName,
+                localize[
+                    decision == KnifeRoundVote.Switch
+                        ? "match.knife_decision_switch"
+                        : "match.knife_decision_stay"
+                ]
+            ]
+        );
     }
 }

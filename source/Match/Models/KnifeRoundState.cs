@@ -9,16 +9,17 @@ using CounterStrikeSharp.API.Modules.Entities.Constants;
 using CounterStrikeSharp.API.Modules.Memory;
 using CounterStrikeSharp.API.Modules.Memory.DynamicFunctions;
 using CounterStrikeSharp.API.Modules.Utils;
-using Match.Get5.Events;
+using Match.Events;
 
 namespace Match;
 
-public class KnifeRoundState : ReadyupWarmupState
+public class KnifeRoundState : StartedMatchState
 {
     public override string Name => "knife";
 
     public override void Load()
     {
+        base.Load();
         Rules.KnifeRoundWinner = null;
         HookGameEvent<EventRoundStart>(OnRoundStart);
         AddHook(Natives.CCSPlayerPawnBase_IncrementNumMVPs, OnIncrementNumMVPsPre);
@@ -29,15 +30,18 @@ public class KnifeRoundState : ReadyupWarmupState
         Runtime.Log("Executing knife round configuration");
         Config.ExecKnife();
         Cstv.Record(Rules.GetDemoFilename());
-        PlayerHelper.RemovePlayerClans();
+        PlayerHelper.ClearClans();
     }
 
-    private RoundEndReason? TryGetKnifeWinnerReason()
+    private static RoundEndReason? DecideWinner()
     {
+        // A forfeit ends the match, instead of the knife round.
+        if (Rules.Teams.Any(t => t.IsSurrendered))
+            return null;
         var winner = EntityHelper.GetGameRules()?.DetermineWinnerBySurvival();
         if (winner == null)
             return null;
-        Rules.KnifeRoundWinner = Rules.GetTeam(winner.Value);
+        Rules.KnifeRoundWinner = Rules.GetTeamByStartingSide(winner.Value);
         return winner == CsTeam.Terrorist ? RoundEndReason.TerroristsWin : RoundEndReason.CTsWin;
     }
 
@@ -50,7 +54,7 @@ public class KnifeRoundState : ReadyupWarmupState
             PlayerHelper.PrintToChatAllRepeat(
                 Runtime.Plugin.Localizer["match.knife", Rules.GetChatPrefix()]
             );
-            Rules.SendEvent(OnKnifeRoundStartedEvent.Create());
+            Rules.SendEvent(KnifeRoundStartedEvent.Create());
         }
         return HookResult.Continue;
     }
@@ -62,14 +66,14 @@ public class KnifeRoundState : ReadyupWarmupState
 
     public HookResult OnTerminateRoundWindowsPre(DynamicHook hook)
     {
-        if (TryGetKnifeWinnerReason() is RoundEndReason reason)
+        if (DecideWinner() is RoundEndReason reason)
             hook.SetParam(2, (uint)reason);
         return HookResult.Continue;
     }
 
     public HookResult OnTerminateRoundLinuxPre(DynamicHook hook)
     {
-        if (TryGetKnifeWinnerReason() is RoundEndReason reason)
+        if (DecideWinner() is RoundEndReason reason)
             hook.SetParam(1, (uint)reason);
         return HookResult.Continue;
     }

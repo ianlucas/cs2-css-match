@@ -12,192 +12,67 @@ using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Utils;
 using CounterStrikeSharp.API.ValveConstants.Protobuf;
 using IanLucas;
-using Match.Get5.Events;
+using Match.Events;
 
 namespace Match;
 
-public static class Rules
+public static partial class Rules
 {
     private const ulong BotSteamIDBase = 1_000_000_000_000_000;
     private const ulong BotSteamIDMask = 0x000F_FFFF_FFFF_FFFF;
-    public const string SeriesEndedKickReason = "The match has ended.";
-    public static readonly List<PlayerTeam> Teams = [];
+    public const string ClosedKickReason = "There is no match on this server.";
+    public static readonly PlayerTeam Team1 = new(CsTeam.Terrorist);
+    public static readonly PlayerTeam Team2 = new(CsTeam.CounterTerrorist);
+    public static readonly List<PlayerTeam> Teams = [Team1, Team2];
     public static readonly List<Map> Maps = [];
-    public static readonly PlayerTeam Team1;
-    public static readonly PlayerTeam Team2;
-    public static string? Id { get; set; } = null;
-    public static bool IsClinchSeries { get; set; } = true;
-    public static BaseState State { get; set; } = new();
-    public static bool IsLoadedFromFile { get; set; } = false;
-    public static bool IsSeriesStarted { get; set; } = false;
-    public static bool DidRestartFirstMap { get; set; } = false;
+    public static string? Id { get; private set; } = null;
+    public static bool IsClinchSeries { get; private set; } = true;
+    public static BaseState State { get; private set; } = new IdleState();
+
+    // Whether the match comes from `match_load`. Otherwise it's a scrim.
+    public static bool IsMatchLoaded { get; private set; } = false;
+    public static bool IsSeriesStarted { get; private set; } = false;
+    public static bool DidRestartFirstMap { get; private set; } = false;
     public static PlayerTeam? KnifeRoundWinner { get; set; }
-    public static MapEndResult? MapEndResult { get; set; } = null;
+    public static MapEndResult? MapEndResult { get; private set; } = null;
     public static MatchEventStore? EventStore { get; private set; }
-    public static int Sequence { get; set; } = 0;
+    public static int Sequence { get; private set; } = 0;
 
     static Rules()
     {
-        var team1 = new PlayerTeam(CsTeam.Terrorist);
-        var team2 = new PlayerTeam(CsTeam.CounterTerrorist);
-        team1.Opposition = team2;
-        team2.Opposition = team1;
-        Teams = [team1, team2];
-        Team1 = team1;
-        Team2 = team2;
+        Team1.Opposition = Team2;
+        Team2.Opposition = Team1;
     }
 
-    public static void Reset()
-    {
-        EventStore?.Cancel();
-        EventStore = null;
-        Id = null;
-        IsClinchSeries = true;
-        IsLoadedFromFile = false;
-        IsSeriesStarted = false;
-        KnifeRoundWinner = null;
-        MapEndResult = null;
-        Maps.Clear();
-        Sequence = 0;
-        foreach (var team in Teams)
-            team.Reset();
-    }
+    public static bool IsReserved =>
+        ConVars.Mode.Value.Trim().Equals("reserved", StringComparison.OrdinalIgnoreCase);
 
-    public static void Setup()
-    {
-        if (Id == "" || !IsLoadedFromFile)
-            Id = Guid.NewGuid().ToString();
-        if (!IsLoadedFromFile)
-            Maps.Add(new(Server.MapName));
-        var idsInMatch = GetAllPlayers().Where(p => !p.IsBot).Select(p => p.SteamID);
-        foreach (var player in PlayerHelper.GetActualPlayers())
-            if (!idsInMatch.Contains(player.SteamID))
-                if (
-                    !ConVars.IsMatchmaking.Value
-                    || !ConVars.IsMatchmakingKick.Value
-                    || AdminManager.PlayerHasPermissions(player, "@css/config")
-                )
-                    player.ChangeTeam(CsTeam.Spectator);
-                else
-                    player.Kick(
-                        "Match is reserved for a lobby.",
-                        NetworkDisconnectionReason.NETWORK_DISCONNECT_REJECT_RESERVED_FOR_LOBBY
-                    );
-        foreach (var team in Teams)
+    // Teams are only open while a scrim is waiting for players.
+    public static bool AreTeamsLocked => IsSeriesStarted || State is IdleState;
+
+    // Whether players can't be in the server. It closes as soon as the series is decided, although
+    // those who played it only leave once the map ends.
+    public static bool IsClosed =>
+        IsReserved
+        && ConVars.IsReservedKickIdle.Value
+        && (State is IdleState || MapEndResult?.IsSeriesOver == true);
+
+    public static CsTeam GetLockedTeam(PlayerState? player) =>
+        player?.Team.CurrentTeam ?? CsTeam.Spectator;
+
+    // The game assigns players who are still joining, and only them, so everyone else has to be moved.
+    public static void EnforceLockedTeams() =>
+        Server.NextWorldUpdate(() =>
         {
-            ServerHelper.SetTeamName(team.StartingTeam, team.ServerName);
-            foreach (var player in team.Players)
+            if (!AreTeamsLocked)
+                return;
+            foreach (var player in PlayerHelper.GetHumans())
             {
-                player.DamageReport.Clear();
-                foreach (var opponent in team.Opposition.Players)
-                    player.DamageReport[opponent.Key] = new(opponent);
+                var team = GetLockedTeam(player.GetState());
+                if (player.Team != CsTeam.None && player.Team != team)
+                    player.ChangeTeam(team);
             }
-        }
-        IsSeriesStarted = true;
-        CreateMatchFolder();
-        if (ConVars.IsEventStore.Value)
-            EventStore = new MatchEventStore(GetMatchPath());
-        Sequence = 0;
-        SendEvent(OnSeriesInitEvent.Create());
-    }
-
-    public static void SetState(BaseState newState)
-    {
-        if (newState is not ReadyupWarmupState && State.GetType() == newState.GetType())
-            return;
-        if (newState.Name != State.Name)
-            SendEvent(OnGameStateChangedEvent.Create(oldState: State, newState));
-        State.Unload();
-        Runtime.Log($"Unloaded {State.GetType().FullName}");
-        State = newState;
-        State.Load();
-        Runtime.Log($"Loaded {State.GetType().FullName}");
-    }
-
-    public static bool EnsureCorrectMap()
-    {
-        var currentInGameMap = Server.MapName;
-        var currentMap = GetMap();
-        if (
-            (currentMap != null && (currentInGameMap != currentMap.MapName))
-            || (ConVars.IsRestartFirstMap.Value && !DidRestartFirstMap)
-        )
-        {
-            // Next level change will be handled by the game.
-            if (ConVar<string>.Find("nextlevel")?.Value != "")
-                return true;
-            DidRestartFirstMap = true;
-            var currentMapName = currentMap?.MapName ?? currentInGameMap;
-            Runtime.Log($"Need to change map to {currentMapName}");
-            Server.ExecuteCommand($"changelevel {currentMapName}");
-            return true;
-        }
-        return false;
-    }
-
-    public static void EnforceMatchmakingRestrictions()
-    {
-        if (!ConVars.IsMatchmaking.Value)
-            return;
-        foreach (var player in PlayerHelper.GetActualPlayers())
-            if (player.GetState() == null)
-                if (AdminManager.PlayerHasPermissions(player, "@css/root"))
-                    player.ChangeTeam(CsTeam.Spectator);
-                else
-                    player.Kick(
-                        "Match is reserved for a lobby.",
-                        NetworkDisconnectionReason.NETWORK_DISCONNECT_REJECT_RESERVED_FOR_LOBBY
-                    );
-    }
-
-    public static void ConfigureTeamFromSchema(
-        int teamIndex,
-        Get5.Get5MatchTeam schema,
-        ulong? leaderId = null
-    )
-    {
-        if (teamIndex < 0 || teamIndex >= Teams.Count)
-            return;
-
-        var team = Teams[teamIndex];
-        team.Id = schema.Id ?? "";
-        team.Name = schema.Name ?? "";
-        team.SeriesScore = schema.SeriesScore ?? 0;
-
-        var players = schema.Players.Get();
-        if (players == null)
-            return;
-
-        bool electedInGameLeader = false;
-
-        foreach (var playerSchema in players)
-        {
-            var steamId = playerSchema.Key;
-            var player = new PlayerState(
-                steamId,
-                playerSchema.Value,
-                team,
-                PlayerHelper.GetPlayerFromSteamID(steamId)
-            );
-            team.AddPlayer(player);
-
-            if (!electedInGameLeader && (leaderId == null || steamId == leaderId))
-            {
-                electedInGameLeader = true;
-                team.InGameLeader = player;
-            }
-        }
-    }
-
-    public static bool IsMatchmaking()
-    {
-        return IsLoadedFromFile && ConVars.IsMatchmaking.Value;
-    }
-
-    public static bool AreTeamsLocked()
-    {
-        return IsLoadedFromFile || State is not ReadyupWarmupState;
-    }
+        });
 
     public static string GetChatPrefix(bool stripColors = false)
     {
@@ -261,7 +136,7 @@ public static class Rules
         bool changed = false;
         foreach (var bot in bots)
         {
-            var team = GetTeam(bot.Team);
+            var team = GetTeamByCurrentSide(bot.Team);
             if (team == null)
                 continue;
             var player = GetBotStateFromName(bot.PlayerName);
@@ -298,47 +173,28 @@ public static class Rules
         }
     }
 
-    public static int GetNeededPlayersCount()
+    public static int GetNeededPlayerCount()
     {
-        return IsLoadedFromFile ? GetAllPlayers().Count() : ConVars.PlayersNeeded.Value;
+        return IsMatchLoaded ? GetAllPlayers().Count() : ConVars.PlayersNeeded.Value;
     }
 
-    public static int GetReadyPlayersCount()
+    // The side a team started the map on. Before the match goes live, that's the side it is on.
+    public static PlayerTeam? GetTeamByStartingSide(CsTeam side)
+    {
+        return Teams.FirstOrDefault(t => t.StartingTeam == side);
+    }
+
+    public static PlayerTeam? GetTeamByCurrentSide(CsTeam side)
+    {
+        return Teams.FirstOrDefault(t => t.CurrentTeam == side);
+    }
+
+    public static int GetReadyPlayerCount()
     {
         return GetAllPlayers().Count(p => p.IsReady);
     }
 
-    public static bool AreAllPlayersReady()
-    {
-        return GetAllPlayers().All(p => p.IsReady);
-    }
-
-    public static PlayerTeam? GetTeam(CsTeam team)
-    {
-        return Teams.FirstOrDefault(t => t.StartingTeam == team);
-    }
-
-    public static bool HasTeamsWithAnyHumanConnected()
-    {
-        return Teams.All(t => t.Players.Any(p => !p.IsBot && p.Handle != null));
-    }
-
-    public static IEnumerable<PlayerTeam> GetUnreadyTeams()
-    {
-        return Teams.Where(t => t.Players.Any(p => !p.IsReady));
-    }
-
-    public static IEnumerable<PlayerTeam> GetTeamsWithConnectedPlayers()
-    {
-        return Teams.Where(t => t.Players.Any(p => p.Handle != null));
-    }
-
-    public static bool AreAllTeamsReadyToUnpause()
-    {
-        return Teams.All(team => team.IsUnpauseMatch);
-    }
-
-    public static Map? GetMap()
+    public static Map? GetCurrentMap()
     {
         return Maps.FirstOrDefault(m => m.Result == MapResult.None);
     }
@@ -351,9 +207,9 @@ public static class Rules
         return null;
     }
 
-    public static int GetMapIndex()
+    public static int GetCurrentMapIndex()
     {
-        var map = GetMap();
+        var map = GetCurrentMap();
         if (map == null)
             return 0;
         return Maps.IndexOf(map);
@@ -362,27 +218,6 @@ public static class Rules
     public static int FindMapIndex(Map? map)
     {
         return map != null ? Maps.IndexOf(map) : 0;
-    }
-
-    public static void AddMap(string mapName)
-    {
-        Maps.Add(new Map(mapName));
-    }
-
-    public static bool IsFirstMap()
-    {
-        return Maps.FirstOrDefault()?.MapName == GetMap()?.MapName;
-    }
-
-    public static int GetTotalMapCount()
-    {
-        return Maps.Count;
-    }
-
-    public static IEnumerable<Map> GetCompletedMaps()
-    {
-        var maps = Maps.Count > 0 ? Maps : new List<Map>();
-        return maps.Where(m => m.Result != MapResult.None);
     }
 
     public static long GetRoundTime()
@@ -399,7 +234,7 @@ public static class Rules
 
     public static string GetMatchFolder()
     {
-        return Id != null ? $"/{(IsLoadedFromFile ? "Matches" : "Scrims")}/{Id}" : "";
+        return Id != null ? $"/{(IsMatchLoaded ? "Matches" : "Scrims")}/{Id}" : "";
     }
 
     public static string GetMatchPath(string filename = "") =>
@@ -431,32 +266,27 @@ public static class Rules
         return Id != null ? GetMatchPath($"{Server.MapName}.dem") : null;
     }
 
-    public static void FinalizeEventLog()
-    {
-        EventStore?.Complete();
-        EventStore = null;
-    }
-
-    public static void SwapTeamSides()
+    public static void SwapStartingSides()
     {
         foreach (var team in Teams)
             team.StartingTeam = team.StartingTeam.Toggle();
     }
 
-    public static void ResetTeamsForNewMatch()
+    public static void ResetTeamsForMap()
     {
         foreach (var team in Teams)
         {
             team.Stats = new();
+            team.ForfeitsAt = null;
             foreach (var player in team.Players)
             {
-                player.IsReady = false;
+                player.IsReady = player.IsBot;
                 player.Stats = new(player.EventSteamID);
             }
         }
     }
 
-    public static void ResetAllPlayerAndTeamStats()
+    public static void ResetStats()
     {
         foreach (var player in GetAllPlayers())
             player.Stats = new(player.EventSteamID);
@@ -465,25 +295,22 @@ public static class Rules
             team.Stats = new();
     }
 
-    public static void ClearAllTeamUnpauseFlags()
+    public static void ClearUnpauseRequests()
     {
         foreach (var team in Teams)
-            team.IsUnpauseMatch = false;
+            team.HasRequestedUnpause = false;
     }
 
-    public static void ClearAllSurrenderFlags()
+    public static void ClearSurrenders()
     {
         foreach (var team in Teams)
-            team.IsSurrended = false;
+        {
+            team.IsSurrendered = false;
+            team.SurrenderVotes.Clear();
+        }
     }
 
-    public static void ResetAllKnifeRoundVotes()
-    {
-        foreach (var player in GetAllPlayers())
-            player.KnifeRoundVote = KnifeRoundVote.None;
-    }
-
-    public static void SendEvent(Get5Event data)
+    public static void SendEvent(MatchEvent data)
     {
         data.Sequence = Sequence++;
         if (ServerManager.Current is IServerManager serverManager)
@@ -496,7 +323,7 @@ public static class Rules
         EventStore?.Enqueue(data);
     }
 
-    private static void SendEventToRemoteLog(Get5Event data)
+    private static void SendEventToRemoteLog(MatchEvent data)
     {
         var url = ConVars.RemoteLogUrl.Value;
         Runtime.Log($"RemoteLogUrl='{url}' event='{data.EventName}'");
@@ -504,7 +331,7 @@ public static class Rules
         {
             var headers = new Dictionary<string, string>();
             if (ConVars.ServerId.Value != "")
-                headers.Add("Get5-ServerId", ConVars.ServerId.Value);
+                headers.Add("Match-ServerId", ConVars.ServerId.Value);
             if (ConVars.RemoteLogHeaderKey.Value != "" && ConVars.RemoteLogHeaderValue.Value != "")
                 headers.Add(ConVars.RemoteLogHeaderKey.Value, ConVars.RemoteLogHeaderValue.Value);
             HttpHelper.SendJson(url, data, headers);

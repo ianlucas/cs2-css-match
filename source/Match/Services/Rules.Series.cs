@@ -104,8 +104,12 @@ public static partial class Rules
             || (IsClinchSeries && Teams.Any(t => t.SeriesScore >= seriesScoreToWin));
         // The warm-up points `nextlevel` at the next map; clear it so the series ends on the
         // restart's round prestart, or when the next map loads.
+        // No map change follows either, so there's no need to wait for SourceTV's delay.
         if (isSeriesOver && IsMatchLoaded)
+        {
             SetNextLevel(null);
+            SetMatchRestartDelay(Config.MatchRestartDelay);
+        }
         MapEndResult = new MapEndResult
         {
             MapResultEvent = MapResultEvent.Create(map),
@@ -169,6 +173,9 @@ public static partial class Rules
 
     public static void SetNextLevel(Map? map) =>
         ConVar<string>.Find("nextlevel")?.Value = map?.MapName ?? "";
+
+    private static void SetMatchRestartDelay(int seconds) =>
+        ConVar<int>.Find("mp_match_restart_delay")?.Value = seconds;
 
     // Returns whether the map is about to change, in which case there's nothing to set up on this one.
     public static bool ChangeMapIfNeeded()

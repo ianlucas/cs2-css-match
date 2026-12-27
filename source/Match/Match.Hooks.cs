@@ -42,7 +42,10 @@ public partial class Match
             return HookResult.Stop;
         }
         var connectedHumans = PlayerHelper.GetActualPlayers();
-        if (!connectedHumans.Any() && Rules.State is ReadyupWarmupState or SeriesEndedState)
+        if (
+            Rules.State is SeriesEndedState
+            || (!connectedHumans.Any() && Rules.State is ReadyupWarmupState)
+        )
         {
             PlayerHelper.KickAllBots("Kicked by match_bots' ConVar.");
             return HookResult.Stop;

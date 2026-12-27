@@ -80,19 +80,20 @@ public static class PlayerHelper
     }
 
     // `Utilities.GetPlayers` skips players still loading, but they have to go too.
-    public static void KickAllPlayers(string reason)
+    public static void KickAllPlayersExceptAdmins(string reason)
     {
         for (var slot = 0; slot < Server.MaxPlayers; slot++)
             if (
-                Utilities.GetPlayerFromSlot(slot) is
-                {
-                    IsValid: true,
-                    IsBot: false,
-                    IsHLTV: false,
-                    Connected: PlayerConnectedState.Connected
-                        or PlayerConnectedState.Connecting
-                        or PlayerConnectedState.Reconnecting
-                } player
+                Utilities.GetPlayerFromSlot(slot)
+                    is {
+                        IsValid: true,
+                        IsBot: false,
+                        IsHLTV: false,
+                        Connected: PlayerConnectedState.Connected
+                            or PlayerConnectedState.Connecting
+                            or PlayerConnectedState.Reconnecting
+                    } player
+                && !player.IsRootAdmin()
             )
                 player.Kick(
                     reason,

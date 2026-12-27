@@ -55,7 +55,8 @@ public partial class Match
         foreach (var (_, players) in teams)
             if (
                 players.Count > neededPerTeam
-                && players.Find(p => p.IsBot) is CCSPlayerController bot
+                && players.Find(p => p.IsBot && !p.IsControlledByPlayer())
+                    is CCSPlayerController bot
             )
                 botsToKick.Add(bot);
         foreach (var bot in botsToKick)

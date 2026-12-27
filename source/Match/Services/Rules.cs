@@ -91,7 +91,7 @@ public static partial class Rules
 
     public static PlayerState? GetPlayerStateFromSteamID(ulong steamId)
     {
-        return GetAllPlayers().FirstOrDefault(p => p.SteamID == steamId);
+        return GetAllPlayers().FirstOrDefault(p => !p.IsBot && p.SteamID == steamId);
     }
 
     public static PlayerState? GetBotStateFromName(string name)
@@ -106,6 +106,10 @@ public static partial class Rules
         // Bot controllers only exist after ClientPutInServer, which runs after player_connect.
         return player.IsValid ? GetBotStateFromName(player.PlayerName) : null;
     }
+
+    // Not found by SteamID, as they may have reconnected already, and their new handle has to stay.
+    public static void ReleaseHandle(CCSPlayerController player) =>
+        GetAllPlayers().FirstOrDefault(p => p.Handle == player)?.Handle = null;
 
     public static ulong GetEventSteamID(CCSPlayerController player) =>
         player.IsBot ? GetBotSteamID(player.PlayerName) : player.SteamID;
@@ -166,17 +170,21 @@ public static partial class Rules
             }
         }
         if (changed)
-            RebuildDamageReports();
+            RebuildDamageReports(keepDamage: true);
     }
 
-    private static void RebuildDamageReports()
+    private static void RebuildDamageReports(bool keepDamage = false)
     {
         foreach (var team in Teams)
         foreach (var player in team.Players)
         {
-            player.DamageReport.Clear();
+            var reports = player.DamageReport;
+            player.DamageReport = [];
             foreach (var opponent in team.Opposition.Players)
-                player.DamageReport[opponent.Key] = new(opponent);
+                player.DamageReport[opponent.Key] =
+                    keepDamage && reports.TryGetValue(opponent.Key, out var report)
+                        ? report
+                        : new(opponent);
         }
     }
 

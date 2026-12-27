@@ -24,12 +24,27 @@ public static class CCSPlayerControllerExtensions
             return false;
         }
 
+        // Of their own pawn, even while someone else controls it.
         public int GetHealth()
         {
-            return Math.Max(
-                (self.SteamID == 0 ? self.Pawn.Value : self.PlayerPawn.Value)?.Health ?? 0,
-                0
-            );
+            return Math.Max(self.PlayerPawn.Value?.Health ?? 0, 0);
+        }
+
+        // The pawn of the bot they took over, if any, unlike `PlayerPawn`, which is always their own.
+        // Someone dead or spectating may have an observer pawn, which isn't a `CCSPlayerPawn`.
+        public CCSPlayerPawn? GetControlledPawn()
+        {
+            return self.Pawn.Value is { DesignerName: "player" } pawn
+                ? pawn.As<CCSPlayerPawn>()
+                : null;
+        }
+
+        // Whether a player took over this bot, and is still alive with it.
+        public bool IsControlledByPlayer()
+        {
+            return self.PlayerPawn.Value is { LifeState: 0 } pawn
+                && pawn.Controller.Value is { IsValid: true } controller
+                && controller.Index != self.Index;
         }
 
         public PlayerState? GetState()

@@ -7,6 +7,7 @@ using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
 using CounterStrikeSharp.API.Modules.Cvars;
 using CounterStrikeSharp.API.Modules.Entities.Constants;
+using CounterStrikeSharp.API.Modules.Events;
 using CounterStrikeSharp.API.Modules.Utils;
 using Match.Events;
 
@@ -37,6 +38,27 @@ public partial class LiveState
     private readonly Dictionary<string, bool> _playerDied = [];
     private readonly Dictionary<string, bool> _playerKilledOrAssistedOrTradedKill = [];
     private readonly Dictionary<string, bool> _playerPlayedRound = [];
+
+    // When a player takes over a bot, what they do counts for the bot, whose pawn they are using.
+    private static PlayerState? GetCreditedState(
+        CCSPlayerPawn? pawn,
+        CCSPlayerController? player
+    ) =>
+        (
+            pawn is { IsValid: true, DesignerName: "player" }
+                ? pawn.OriginalController.Value?.GetState()
+                : null
+        ) ?? player?.GetState();
+
+    // For the events that don't tell the pawn.
+    private static PlayerState? GetCreditedState(CCSPlayerController? player) =>
+        GetCreditedState(player?.Pawn.Value?.As<CCSPlayerPawn>(), player);
+
+    private static CCSPlayerPawn? GetEventPawn(GameEvent @event, string key = "userid")
+    {
+        var pointer = NativeAPI.GetEventPlayerPawn(@event.Handle, key);
+        return pointer != IntPtr.Zero ? new CCSPlayerPawn(pointer) : null;
+    }
 
     public HookResult Stats_OnRoundStart(EventRoundStart @event, GameEventInfo _)
     {
@@ -71,22 +93,24 @@ public partial class LiveState
 
     public HookResult Stats_OnWeaponFire(EventWeaponFire @event, GameEventInfo _)
     {
-        var playerState = @event.Userid?.GetState();
+        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
         if (
             playerState != null
             && @event.Weapon != "world"
             && !ItemHelper.IsMeleeDesignerName(@event.Weapon)
         )
             playerState?.Stats
-                .GetWeaponStats(ItemHelper.NormalizeDesignerName(@event.Weapon, playerState.Handle))
+                .GetWeaponStats(
+                    ItemHelper.NormalizeDesignerName(@event.Weapon, GetEventPawn(@event))
+                )
                 .Shots += 1;
         return HookResult.Continue;
     }
 
     public HookResult Stats_OnPlayerBlind(EventPlayerBlind @event, GameEventInfo _)
     {
-        var attackerState = @event.Attacker?.GetState();
-        var victimState = @event.Userid?.GetState();
+        var attackerState = GetCreditedState(@event.Attacker);
+        var victimState = GetCreditedState(@event.Userid);
         if (attackerState != null && victimState != null)
         {
             var friendlyFire = attackerState.Team == victimState.Team;
@@ -122,8 +146,8 @@ public partial class LiveState
         if (_isRestoring || Rules.MapEndResult != null)
             return HookResult.Continue;
         var attacker = @event.Attacker;
-        var attackerState = attacker?.GetState();
-        var victimState = @event.Userid?.GetState();
+        var attackerState = GetCreditedState(GetEventPawn(@event, "attacker"), attacker);
+        var victimState = GetCreditedState(GetEventPawn(@event), @event.Userid);
         if (victimState == null)
             return HookResult.Continue;
         var victimTeam = victimState.Team.CurrentTeam;
@@ -152,7 +176,7 @@ public partial class LiveState
         )
             eventWeapon = lastDamageWeapon;
         var normalizedWeapon = ItemHelper.NormalizeDesignerName(eventWeapon);
-        var assisterState = @event.Assister?.GetState();
+        var assisterState = GetCreditedState(GetEventPawn(@event, "assister"), @event.Assister);
         if (assisterState != null && assisterState.Team != victimState.Team)
             if (@event.Assistedflash)
                 assisterState.Stats.FlashbangAssists += 1;
@@ -188,7 +212,9 @@ public partial class LiveState
                     else
                         victimState.Stats.FirstDeathsCT += 1;
                 }
-                _roundKills[attackerState.Key] += 1;
+                // Whoever joined after the round started has no entry yet.
+                _roundKills[attackerState.Key] =
+                    _roundKills.GetValueOrDefault(attackerState.Key) + 1;
                 _playerKilledBy[victimState.Key] = (
                     victimTeam,
                     attackerState.Key,
@@ -245,8 +271,10 @@ public partial class LiveState
     public HookResult Stats_OnBombPlanted(EventBombPlanted @event, GameEventInfo _)
     {
         _bombPlantedAt = TimeHelper.Now();
-        _lastPlantedBombZone = @event.Userid?.PlayerPawn.Value?.WhichBombZone;
-        var playerState = @event.Userid?.GetState();
+        _lastPlantedBombZone = (
+            GetEventPawn(@event) ?? @event.Userid?.PlayerPawn.Value
+        )?.WhichBombZone;
+        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
         if (playerState != null)
         {
             playerState.Stats.BombPlants += 1;
@@ -257,7 +285,7 @@ public partial class LiveState
 
     public HookResult Stats_OnBombDefused(EventBombDefused @event, GameEventInfo _)
     {
-        var playerState = @event.Userid?.GetState();
+        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
         if (playerState != null)
         {
             playerState.Stats.BombDefuses += 1;
@@ -288,7 +316,7 @@ public partial class LiveState
 
     public HookResult Stats_OnRoundMvp(EventRoundMvp @event, GameEventInfo _)
     {
-        var playerState = @event.Userid?.GetState();
+        var playerState = GetCreditedState(@event.Userid);
         if (playerState != null)
         {
             playerState.Stats.MVPs += 1;

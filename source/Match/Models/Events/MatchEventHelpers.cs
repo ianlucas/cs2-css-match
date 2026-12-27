@@ -10,7 +10,13 @@ namespace Match.Events;
 
 public static class MatchEventHelpers
 {
-    public static string ToSideString(CsTeam team) => team == CsTeam.Terrorist ? "t" : "ct";
+    public static string ToSideString(CsTeam team) =>
+        team switch
+        {
+            CsTeam.Terrorist => "t",
+            CsTeam.CounterTerrorist => "ct",
+            _ => "spec",
+        };
 
     public static string ToTeamString(PlayerTeam? team) =>
         team != null ? $"team{team.Index + 1}" : "spec";
@@ -31,7 +37,7 @@ public static class MatchEventHelpers
                 {
                     steamid = player.EventSteamID.ToString(),
                     name = player.Name,
-                    stats = player.Stats,
+                    stats = player.Stats.Clone(),
                     is_bot = player.IsBot,
                     ping = player.Handle?.Ping,
                 })
@@ -60,7 +66,8 @@ public static class MatchEventHelpers
             steamid = Rules.GetEventSteamID(player).ToString(),
             name = player.PlayerName,
             user_id = player.UserId,
-            side = ToSideString(player.Team),
+            // Players who are connecting aren't in a team yet, even if the match has one for them.
+            side = ToSideString(player.GetState()?.Team.CurrentTeam ?? player.Team),
             is_bot = player.IsBot,
             ping = player.Ping,
         };

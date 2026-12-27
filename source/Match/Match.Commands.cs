@@ -85,18 +85,21 @@ public partial class Match
     }
 
     [ConsoleCommand("match_load", "Load a match configuration from a JSON file.")]
-    public void OnMatchLoadCommand(CCSPlayerController? _, CommandInfo info)
+    public void OnMatchLoadCommand(CCSPlayerController? player, CommandInfo info)
     {
         if (!info.IsSentByAdmin() || info.ArgCount != 2)
             return;
         if (!Rules.IsReserved)
         {
-            FailMatchLoad(info, "Matches can only be loaded when match_mode is \"reserved\".");
+            FailMatchLoad(
+                info.ReplyToCommand,
+                "Matches can only be loaded when match_mode is \"reserved\"."
+            );
             return;
         }
         if (Rules.State is not (IdleState or ReadyupWarmupState))
         {
-            FailMatchLoad(info, "A match is already being played.");
+            FailMatchLoad(info.ReplyToCommand, "A match is already being played.");
             return;
         }
         var path = MatchConfig.ResolvePath(info.GetArg(1).Trim());
@@ -107,7 +110,7 @@ public partial class Match
         }
         catch (Exception ex)
         {
-            FailMatchLoad(info, ex.Message);
+            FailMatchLoad(info.ReplyToCommand, ex.Message);
             return;
         }
         Rules.SendEvent(PreLoadMatchConfigEvent.Create(filename: path));
@@ -118,13 +121,31 @@ public partial class Match
             Server.ExecuteCommand(command);
         }
         // The commands above only run on the next frame.
-        Server.NextWorldUpdate(() => Rules.LoadMatch(config));
+        Server.NextWorldUpdate(() =>
+        {
+            if (config.Maplist.Count > 1 && !Rules.IsOvertimeEnabled)
+                FailMatchLoad(
+                    Reply,
+                    "A match with more than one map needs overtime, but match_ot_max_rounds is 0."
+                );
+            else
+                Rules.LoadMatch(config);
+        });
+
+        // The game frees what `info` points to once the command returns.
+        void Reply(string message)
+        {
+            if (player == null)
+                Server.PrintToConsole(message);
+            else if (player.IsValid)
+                player.PrintToConsole(message);
+        }
     }
 
-    private static void FailMatchLoad(CommandInfo info, string reason)
+    private static void FailMatchLoad(Action<string> reply, string reason)
     {
         Runtime.Log($"Failed to load match: {reason}", force: true);
-        info.ReplyToCommand($"Failed to load match: {reason}");
+        reply($"Failed to load match: {reason}");
         Rules.SendEvent(LoadMatchConfigFailedEvent.Create(reason));
     }
 }

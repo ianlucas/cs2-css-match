@@ -23,6 +23,9 @@ public partial class LiveState : StartedMatchState
     private readonly Dictionary<uint, ThrownUtility> _thrownUtilities = [];
     private readonly List<CancellationTokenSource> _utilityDetonateTimers = [];
 
+    // When players died while controlling a bot, which their `PlayerPawn` doesn't tell.
+    private readonly Dictionary<string, long> _diedWithBotAt = [];
+
     // smokegrenade_detonate -> inferno_extinguish -> inferno_expire (always called)
     private readonly Dictionary<uint, bool> _didSmokeExtinguishMolotov = [];
 
@@ -52,7 +55,9 @@ public partial class LiveState : StartedMatchState
         HookGameEvent<EventInfernoExpire>(OnInfernoExpire);
         HookGameEvent<EventFlashbangDetonate>(OnFlashbangDetonate);
         HookGameEvent<EventPlayerBlind>(Stats_OnPlayerBlind);
+        RegisterListener<Listeners.OnPlayerTakeDamagePre>(OnPlayerTakeDamagePre);
         RegisterListener<Listeners.OnPlayerTakeDamagePost>(OnPlayerTakeDamagePost);
+        HookGameEvent<EventPlayerDeath>(OnPlayerDeath);
         HookGameEvent<EventPlayerDeath>(Stats_OnPlayerDeath);
         HookGameEvent<EventBombPlanted>(Stats_OnBombPlanted);
         HookGameEvent<EventBombDefused>(Stats_OnBombDefused);
@@ -87,11 +92,27 @@ public partial class LiveState : StartedMatchState
             foreach (var player in Rules.GetAllPlayers())
             {
                 var deathTime = player.Handle?.PlayerPawn.Value?.DeathTime;
-                if (Server.CurrentTime - deathTime < ConVars.ServerGraphicDuration.Value)
+                if (
+                    Server.CurrentTime - deathTime < ConVars.ServerGraphicDuration.Value
+                    || TimeHelper.Now() - _diedWithBotAt.GetValueOrDefault(player.Key)
+                        < ConVars.ServerGraphicDuration.Value * 1000L
+                )
                     player.Handle?.PrintToCenterHtml(
                         $"<img src='{ConVars.ServerGraphicUrl.Value}'>"
                     );
             }
+    }
+
+    public HookResult OnPlayerDeath(EventPlayerDeath @event, GameEventInfo _)
+    {
+        var player = @event.Userid;
+        if (
+            player?.GetControlledPawn() is CCSPlayerPawn pawn
+            && pawn.Index != player.PlayerPawn.Value?.Index
+            && player.GetState() is PlayerState playerState
+        )
+            _diedWithBotAt[playerState.Key] = TimeHelper.Now();
+        return HookResult.Continue;
     }
 
     public HookResult OnRoundStart(EventRoundStart @event, GameEventInfo _)
@@ -115,7 +136,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnGrenadeThrown(EventGrenadeThrown @event, GameEventInfo _)
     {
-        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
+        var playerState = GetCreditedState(@event.Userid);
         if (playerState != null)
             Rules.SendEvent(GrenadeThrownEvent.Create(playerState, weapon: @event.Weapon));
         return HookResult.Continue;
@@ -123,7 +144,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnDecoyStarted(EventDecoyStarted @event, GameEventInfo _)
     {
-        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
+        var playerState = GetThrowerState(@event.Entityid, @event.Userid);
         if (playerState != null)
             Rules.SendEvent(DecoyStartedEvent.Create(playerState, weapon: "weapon_decoy"));
         return HookResult.Continue;
@@ -131,7 +152,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnHegrenadeDetonate(EventHegrenadeDetonate @event, GameEventInfo _)
     {
-        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
+        var playerState = GetThrowerState(@event.Entityid, @event.Userid);
         if (playerState != null)
         {
             var entityId = (uint)@event.Entityid;
@@ -150,7 +171,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnSmokegrenadeDetonate(EventSmokegrenadeDetonate @event, GameEventInfo _)
     {
-        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
+        var playerState = GetThrowerState(@event.Entityid, @event.Userid);
         if (playerState != null)
         {
             var entityId = (uint)@event.Entityid;
@@ -171,9 +192,7 @@ public partial class LiveState : StartedMatchState
     public HookResult OnInfernoStartburn(EventInfernoStartburn @event, GameEventInfo _)
     {
         var entity = Utilities.GetEntityFromIndex<CBaseEntity>(@event.Entityid);
-        var pawn = entity?.OwnerEntity.Value?.As<CCSPlayerPawn>();
-        var controller = pawn?.Controller.Value?.As<CCSPlayerController>();
-        var playerState = controller?.GetState();
+        var playerState = GetThrowerState(@event.Entityid);
         if (entity != null && playerState != null)
             _thrownUtilities[entity.Index] = new(
                 Rules.GetRoundNumber(),
@@ -201,7 +220,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnFlashbangDetonate(EventFlashbangDetonate @event, GameEventInfo _)
     {
-        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
+        var playerState = GetThrowerState(@event.Entityid, @event.Userid);
         if (playerState != null)
         {
             var entityId = (uint)@event.Entityid;
@@ -215,6 +234,20 @@ public partial class LiveState : StartedMatchState
                 TimeHelper.DelayTicks(4, () => SendUtilityDetonatedEvent(entityId))
             );
         }
+        return HookResult.Continue;
+    }
+
+    // The death is handled before `OnPlayerTakeDamagePost`, and has to know who caused it.
+    public HookResult OnPlayerTakeDamagePre(CCSPlayerPawn victimPawn, CTakeDamageInfo info)
+    {
+        var victimState = GetPawnState(victimPawn);
+        if (victimState == null)
+            return HookResult.Continue;
+        var attackerState = GetPawnState(info.Attacker.Value);
+        if (attackerState != null)
+            _lastDamage[victimState.Key] = (attackerState, Server.TickCount);
+        else
+            _lastDamage.Remove(victimState.Key);
         return HookResult.Continue;
     }
 
@@ -233,13 +266,13 @@ public partial class LiveState : StartedMatchState
         var attacker = info.Attacker;
         if (attacker.Value?.DesignerName != "player")
             return;
-        var victimController = victimPawn.OriginalController.Value;
-        var victimState = victimController?.GetState();
+        var victimState = GetPawnState(victimPawn);
         var attackerPawn = attacker.Value?.As<CCSPlayerPawn>();
-        var attackerController = attackerPawn?.OriginalController.Value;
-        var attackerState = attackerController?.GetState();
-        if (victimController == null || victimState == null || attackerState == null)
+        var attackerState = GetPawnState(attackerPawn);
+        if (victimState == null || attackerState == null)
             return;
+        if (attackerPawn?.Controller.Value is { IsValid: true } attackerController)
+            _assistCredits[(victimState.Key, attackerController.Index, false)] = attackerState;
         var inflictor = info.Inflictor.Value;
         var weaponDesignerName = info.GetInflictorDesignerName();
         if (inflictor == null || weaponDesignerName == null || weaponDesignerName == "worldent")
@@ -252,7 +285,7 @@ public partial class LiveState : StartedMatchState
         )
         {
             var victim = utility.GetValueOrDefault(victimState.Key, new(victimState));
-            if (victimController.GetHealth() <= 0)
+            if (victimPawn.Health <= 0)
                 victim.Killed = true;
             victim.Damage += damage;
             victim.FriendlyFire = isFriendlyFire;

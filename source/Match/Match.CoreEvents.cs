@@ -95,7 +95,7 @@ public partial class Match
     public void OnClientDisconnect(int playerSlot)
     {
         var player = Utilities.GetPlayerFromSlot(playerSlot);
-        if (player != null && !player.IsBot)
-            player.GetState()?.Handle = null;
+        if (player != null)
+            Rules.ReleaseHandle(player);
     }
 }

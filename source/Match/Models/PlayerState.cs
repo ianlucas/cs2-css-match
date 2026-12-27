@@ -17,7 +17,12 @@ public class PlayerState(
 {
     public bool IsReady = false;
 
-    public CCSPlayerController? Handle = handle;
+    // Null once they leave, as CounterStrikeSharp throws when a controller that is gone is read.
+    public CCSPlayerController? Handle
+    {
+        get => field is { IsValid: true } ? field : null;
+        set;
+    } = handle;
 
     public Dictionary<string, DamageReport> DamageReport = [];
 

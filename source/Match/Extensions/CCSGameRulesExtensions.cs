@@ -29,12 +29,12 @@ public static class CCSGameRulesExtensions
 
         public CsTeam DetermineWinnerBySurvival()
         {
-            var tPlayers = PlayerHelper.GetT();
-            var ctPlayers = PlayerHelper.GetCT();
-            int tAlive = tPlayers.Count(CountAlive);
-            int tHealth = tPlayers.Sum(SumHealth);
-            int ctAlive = ctPlayers.Count(CountAlive);
-            int ctHealth = ctPlayers.Sum(SumHealth);
+            var tHealths = GetAliveHealths(PlayerHelper.GetT());
+            var ctHealths = GetAliveHealths(PlayerHelper.GetCT());
+            int tAlive = tHealths.Count;
+            int tHealth = tHealths.Sum();
+            int ctAlive = ctHealths.Count;
+            int ctHealth = ctHealths.Sum();
             if (ctAlive != tAlive)
             {
                 var winner = ctAlive > tAlive ? CsTeam.CounterTerrorist : CsTeam.Terrorist;
@@ -54,8 +54,17 @@ public static class CCSGameRulesExtensions
             var randomWinner = (CsTeam)new Random().Next(2, 4);
             Runtime.Log($"Knife round winner determined randomly: {randomWinner}");
             return randomWinner;
-            static bool CountAlive(CCSPlayerController player) => player.GetHealth() > 0;
-            static int SumHealth(CCSPlayerController player) => player.GetHealth();
+
+            // Whoever took over a bot counts with its pawn, which must not count for the bot too.
+            static List<int> GetAliveHealths(IEnumerable<CCSPlayerController> players) =>
+                [
+                    .. players
+                        .Select(player => player.GetControlledPawn())
+                        .OfType<CCSPlayerPawn>()
+                        .DistinctBy(pawn => pawn.Index)
+                        .Select(pawn => pawn.Health)
+                        .Where(health => health > 0),
+                ];
         }
     }
 }

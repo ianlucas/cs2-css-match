@@ -46,6 +46,14 @@ public partial class Match
         var player = Utilities.GetPlayerFromSlot(playerSlot);
         if (player != null && !player.IsBot)
         {
+            if (Rules.State is SeriesEndedState)
+            {
+                player.Kick(
+                    Rules.SeriesEndedKickReason,
+                    NetworkDisconnectionReason.NETWORK_DISCONNECT_REJECT_RESERVED_FOR_LOBBY
+                );
+                return;
+            }
             var playerState = player.GetState();
             if (playerState != null)
             {

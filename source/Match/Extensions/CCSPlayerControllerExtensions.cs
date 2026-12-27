@@ -5,7 +5,6 @@
 
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
-using CounterStrikeSharp.API.Modules.Admin;
 using CounterStrikeSharp.API.ValveConstants.Protobuf;
 
 namespace Match;
@@ -36,11 +35,6 @@ public static class CCSPlayerControllerExtensions
         public PlayerState? GetState()
         {
             return Rules.GetPlayerState(self);
-        }
-
-        public bool IsRootAdmin()
-        {
-            return AdminManager.PlayerHasPermissions(self, "@css/root");
         }
 
         public void Kick(string reason, NetworkDisconnectionReason gameReason)

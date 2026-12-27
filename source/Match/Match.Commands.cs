@@ -148,7 +148,7 @@ public partial class Match
     {
         if (caller != null && !AdminManager.PlayerHasPermissions(caller, "@css/config"))
             return;
-        if (Rules.State is not ReadyupWarmupState)
+        if (Rules.State is not (ReadyupWarmupState or SeriesEndedState))
             return;
         if (info.ArgCount != 2)
             return;

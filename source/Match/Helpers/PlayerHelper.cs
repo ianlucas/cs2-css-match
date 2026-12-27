@@ -79,6 +79,27 @@ public static class PlayerHelper
                 player.Kick(reason, NetworkDisconnectionReason.NETWORK_DISCONNECT_KICKED);
     }
 
+    // `Utilities.GetPlayers` skips players still loading, but they have to go too.
+    public static void KickAllPlayers(string reason)
+    {
+        for (var slot = 0; slot < Server.MaxPlayers; slot++)
+            if (
+                Utilities.GetPlayerFromSlot(slot) is
+                {
+                    IsValid: true,
+                    IsBot: false,
+                    IsHLTV: false,
+                    Connected: PlayerConnectedState.Connected
+                        or PlayerConnectedState.Connecting
+                        or PlayerConnectedState.Reconnecting
+                } player
+            )
+                player.Kick(
+                    reason,
+                    NetworkDisconnectionReason.NETWORK_DISCONNECT_REJECT_RESERVED_FOR_LOBBY
+                );
+    }
+
     public static void UpdateScoreboard()
     {
         var @event = new EventNextlevelChanged(true);

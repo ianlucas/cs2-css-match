@@ -155,6 +155,7 @@ public class ActiveMatchState : BaseState
         var map = Rules.MapEndResult.Map;
         var isSeriesOver = Rules.MapEndResult.IsSeriesOver;
         var winner = Rules.MapEndResult.Winner;
+        var isMatchmaking = Rules.IsMatchmaking();
         var maps = (Rules.GetTotalMapCount() > 0 ? Rules.Maps : [map]).Where(m =>
             m.Result != MapResult.None
         );
@@ -166,6 +167,11 @@ public class ActiveMatchState : BaseState
             Rules.SendEvent(OnSeriesResultEvent.Create(winner, map));
             Rules.FinalizeEventLog();
             Rules.Reset();
+            if (isMatchmaking)
+            {
+                Rules.SetState(new SeriesEndedState());
+                return;
+            }
             Rules.EnforceMatchmakingRestrictions();
         }
         else

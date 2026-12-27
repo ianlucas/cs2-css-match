@@ -56,6 +56,22 @@ public static class PlayerHelper
         return GetAllValidPlayers().Where(p => !p.IsBot);
     }
 
+    public static int GetOccupiedSlots()
+    {
+        return Enumerable
+            .Range(0, Server.MaxPlayers)
+            .Count(slot =>
+                Utilities.GetPlayerFromSlot(slot)
+                    is {
+                        IsValid: true,
+                        Connected: PlayerConnectedState.Connected
+                            or PlayerConnectedState.Connecting
+                            or PlayerConnectedState.Reconnecting
+                            or PlayerConnectedState.Disconnecting
+                    }
+            );
+    }
+
     public static void KickAllBots(string reason)
     {
         foreach (var player in GetAllValidPlayers())

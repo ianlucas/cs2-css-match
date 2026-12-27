@@ -69,26 +69,11 @@ public partial class Match
         // before that takes over the dying controller, which crashes the server.
         if (botsToKick.Count > 0)
             return HookResult.Stop;
+        var botManager = new CCSBotManager(hook.GetParam<nint>(0));
         var freeSlots = Server.MaxPlayers - PlayerHelper.GetOccupiedSlots();
         foreach (var (team, players) in teams)
             if (players.Count < neededPerTeam && freeSlots-- > 0)
-                AddBot(hook.GetParam<nint>(0), team);
+                botManager.BotAddCommand(team);
         return HookResult.Stop;
-    }
-
-    // Unlike the bot_add commands, which are queued, this adds the bot right away, so nobody can
-    // disconnect between checking the slots and taking one.
-    private static void AddBot(nint botManager, CsTeam team)
-    {
-        const int anyWeaponType = 12;
-        const int defaultDifficulty = 4;
-        Natives.CCSBotManager_BotAddCommand.Invoke(
-            botManager,
-            (int)team,
-            0,
-            nint.Zero,
-            anyWeaponType,
-            defaultDifficulty
-        );
     }
 }

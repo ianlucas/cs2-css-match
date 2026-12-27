@@ -114,7 +114,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnGrenadeThrown(EventGrenadeThrown @event, GameEventInfo _)
     {
-        var playerState = @event.Userid?.GetState();
+        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
         if (playerState != null)
             Rules.SendEvent(GrenadeThrownEvent.Create(playerState, weapon: @event.Weapon));
         return HookResult.Continue;
@@ -122,7 +122,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnDecoyStarted(EventDecoyStarted @event, GameEventInfo _)
     {
-        var playerState = @event.Userid?.GetState();
+        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
         if (playerState != null)
             Rules.SendEvent(DecoyStartedEvent.Create(playerState, weapon: "weapon_decoy"));
         return HookResult.Continue;
@@ -130,7 +130,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnHegrenadeDetonate(EventHegrenadeDetonate @event, GameEventInfo _)
     {
-        var playerState = @event.Userid?.GetState();
+        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
         if (playerState != null)
         {
             var entityId = (uint)@event.Entityid;
@@ -149,7 +149,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnSmokegrenadeDetonate(EventSmokegrenadeDetonate @event, GameEventInfo _)
     {
-        var playerState = @event.Userid?.GetState();
+        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
         if (playerState != null)
         {
             var entityId = (uint)@event.Entityid;
@@ -178,7 +178,10 @@ public partial class LiveState : StartedMatchState
                 Rules.GetRoundNumber(),
                 Rules.GetRoundTime(),
                 playerState,
-                "weapon_molotov"
+                ItemHelper.GetItemDesignerName(entity.As<CInferno>().SourceItemDefIndex)
+                == "weapon_incgrenade"
+                    ? "weapon_incgrenade"
+                    : "weapon_molotov"
             );
         return HookResult.Continue;
     }
@@ -197,7 +200,7 @@ public partial class LiveState : StartedMatchState
 
     public HookResult OnFlashbangDetonate(EventFlashbangDetonate @event, GameEventInfo _)
     {
-        var playerState = @event.Userid?.GetState();
+        var playerState = GetCreditedState(GetEventPawn(@event), @event.Userid);
         if (playerState != null)
         {
             var entityId = (uint)@event.Entityid;
@@ -341,6 +344,7 @@ public partial class LiveState : StartedMatchState
                 Rules.SendEvent(FlashbangDetonatedEvent.Create(thrown));
                 break;
             case "weapon_molotov":
+            case "weapon_incgrenade":
                 Rules.SendEvent(MolotovDetonatedEvent.Create(thrown));
                 break;
             case "weapon_smokegrenade":

@@ -42,10 +42,6 @@ public partial class LiveState
     // taken over a bot, or died with it, after throwing the grenade that killed.
     private readonly Dictionary<string, (PlayerState Attacker, int Tick)> _lastDamage = [];
 
-    // Who gets the assist, by the victim, the controller of the player who damaged or flashed them,
-    // and whether it was a flash. They may have taken over a bot, or died with it, since then.
-    private readonly Dictionary<(string, uint, bool), PlayerState> _assistCredits = [];
-
     // Whose pawn it is, no matter who controls it.
     private static PlayerState? GetPawnState(CBaseEntity? pawn) =>
         pawn is { DesignerName: "player" }
@@ -75,29 +71,51 @@ public partial class LiveState
                 Rules.ResetStats();
             else
                 RestoreStats(_restoreRound);
+            // The game leaves the bots where they are, even if the restored round is of another half.
+            Rules.SynchronizeBots();
             _isRestoring = false;
         }
+        // The game saves the round again now, with what happened after it ended.
+        else if (
+            Rules.MapEndResult == null
+            && EntityHelper.GetGameRules() is CCSGameRules gameRules
+        )
+            BackupStats(gameRules.TotalRoundsPlayed);
         _isTeamClutching.Clear();
         _roundClutchingCount.Clear();
         _playerKilledBy.Clear();
         _lastDamageWeapon.Clear();
         _lastHitToken.Clear();
         _lastDamage.Clear();
-        _assistCredits.Clear();
         _hadOpeningDuel = false;
         _playerDied.Clear();
         _playerKilledOrAssistedOrTradedKill.Clear();
         _playerPlayedRound.Clear();
         foreach (var player in Rules.GetAllPlayers())
-        {
             _roundKills[player.Key] = 0;
-            if (player.Handle != null && Rules.MapEndResult == null)
-            {
-                player.Stats.RoundsPlayed += 1;
-                _playerPlayedRound[player.Key] = true;
-            }
-        }
+        CountPlayedRound();
         return HookResult.Continue;
+    }
+
+    // Whoever comes back during the freeze time still plays the round, and nobody can after it.
+    public HookResult Stats_OnRoundFreezeEnd(EventRoundFreezeEnd _, GameEventInfo __)
+    {
+        CountPlayedRound();
+        return HookResult.Continue;
+    }
+
+    private void CountPlayedRound()
+    {
+        if (Rules.MapEndResult != null)
+            return;
+        foreach (var player in Rules.GetAllPlayers())
+        {
+            if (player.Handle?.PlayerPawn.Value is not { LifeState: 0 })
+                continue;
+            _playerDied.Remove(player.Key);
+            if (_playerPlayedRound.TryAdd(player.Key, true))
+                player.Stats.RoundsPlayed += 1;
+        }
     }
 
     public HookResult Stats_OnWeaponFire(EventWeaponFire @event, GameEventInfo _)
@@ -121,13 +139,13 @@ public partial class LiveState
 
     public HookResult Stats_OnPlayerBlind(EventPlayerBlind @event, GameEventInfo _)
     {
-        var attacker = @event.Attacker;
-        var attackerState = GetThrowerState(@event.Entityid, attacker);
+        // The game also blinds the bodies of who just died.
+        if (@event.Userid?.GetControlledPawn() is not { LifeState: 0 })
+            return HookResult.Continue;
+        var attackerState = GetThrowerState(@event.Entityid, @event.Attacker);
         var victimState = GetCreditedState(@event.Userid);
         if (attackerState != null && victimState != null)
         {
-            if (attacker != null)
-                _assistCredits[(victimState.Key, attacker.Index, true)] = attackerState;
             var friendlyFire = attackerState.Team == victimState.Team;
             if (@event.BlindDuration > 2.5f && attackerState != victimState)
                 if (friendlyFire)
@@ -158,7 +176,7 @@ public partial class LiveState
     public HookResult Stats_OnPlayerDeath(EventPlayerDeath @event, GameEventInfo _)
     {
         // Changing the map kills the players that are still in it.
-        if (_isRestoring || Rules.MapEndResult != null)
+        if (_isRestoring || Round == -1 || Rules.MapEndResult != null)
             return HookResult.Continue;
         var attacker = @event.Attacker;
         var attackerState = GetCreditedState(attacker);
@@ -197,15 +215,10 @@ public partial class LiveState
         )
             eventWeapon = lastDamageWeapon;
         var normalizedWeapon = ItemHelper.NormalizeDesignerName(eventWeapon);
-        var assister = @event.Assister;
-        var assisterState =
-            assister != null
-            && _assistCredits.TryGetValue(
-                (victimState.Key, assister.Index, @event.Assistedflash),
-                out var assistCredit
-            )
-                ? assistCredit
-                : GetCreditedState(assister);
+        // The pawn that damaged or flashed the victim. Taking over a bot swaps the pawns of both, so
+        // the player in `assister` may not be who used it.
+        var assisterPawn = new CHandle<CBaseEntity>((uint)@event.Get<int>("assister_pawn")).Value;
+        var assisterState = GetPawnState(assisterPawn) ?? GetCreditedState(@event.Assister);
         if (assisterState != null && assisterState.Team != victimState.Team)
             if (@event.Assistedflash)
                 assisterState.Stats.FlashbangAssists += 1;
@@ -410,10 +423,18 @@ public partial class LiveState
             return HookResult.Continue;
         // `Game_Commencing` is a full match reset, not a played round; and any `round_end` arriving
         // after the map result was recorded must not mutate it retroactively.
-        if ((RoundEndReason)@event.Reason == RoundEndReason.GameCommencing)
-            return HookResult.Continue;
         if (Rules.MapEndResult != null)
             return HookResult.Continue;
+        if ((RoundEndReason)@event.Reason == RoundEndReason.GameCommencing)
+        {
+            // The round is played again if everyone left and someone is back.
+            if (Round > -1)
+            {
+                _restoreRound = Round;
+                _isRestoring = true;
+            }
+            return HookResult.Continue;
+        }
         var gameRules = EntityHelper.GetGameRules();
         if (gameRules == null)
             return HookResult.Continue;
@@ -421,6 +442,9 @@ public partial class LiveState
         var winnerTeam = Rules.Teams.FirstOrDefault(t => t.CurrentTeam == winner);
         switch (winnerTeam?.CurrentTeam)
         {
+            // The game doesn't give the round to who wins by surrender.
+            case not null when winnerTeam.Opposition.IsSurrendered:
+                break;
             case CsTeam.Terrorist:
                 winnerTeam.Stats.ScoreT += 1;
                 break;
@@ -428,12 +452,8 @@ public partial class LiveState
                 winnerTeam.Stats.ScoreCT += 1;
                 break;
         }
-        var completedRounds = gameRules.TotalRoundsPlayed + 1;
-        _statsBackup[completedRounds] = [];
-        _teamStatsBackup[completedRounds] = [];
         foreach (var team in Rules.Teams)
         {
-            _teamStatsBackup[completedRounds].Add((team, team.Stats.Clone()));
             foreach (var player in team.Players)
             {
                 if (player.Handle is CCSPlayerController controller)
@@ -486,11 +506,11 @@ public partial class LiveState
                         || !_playerDied.ContainsKey(player.Key)
                     )
                         player.Stats.KAST += 1;
-
-                _statsBackup[completedRounds].Add((player, player.Stats.Clone()));
             }
         }
-        WriteStatsBackupToDisk(completedRounds);
+        // The game already counted the round, and only saves those that someone won.
+        if (winnerTeam != null)
+            BackupStats(gameRules.TotalRoundsPlayed);
         Rules.SendEvent(RoundEndEvent.Create(winner: winnerTeam, reason: @event.Reason));
         Rules.SendEvent(RoundStatsUpdatedEvent.Create());
         return HookResult.Continue;

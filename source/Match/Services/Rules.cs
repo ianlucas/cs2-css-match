@@ -329,6 +329,7 @@ public static partial class Rules
         foreach (var team in Teams)
         {
             team.IsSurrendered = false;
+            team.ForfeitSide = null;
             team.SurrenderVotes.Clear();
         }
     }

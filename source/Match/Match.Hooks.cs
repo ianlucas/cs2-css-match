@@ -70,9 +70,13 @@ public partial class Match
             return HookResult.Stop;
         var botManager = new CCSBotManager(hook.GetParam<nint>(0));
         var freeSlots = Server.MaxPlayers - PlayerHelper.GetOccupiedSlots();
+        var didAddBot = false;
         foreach (var (team, players) in teams)
             if (players.Count < neededPerTeam && freeSlots-- > 0)
-                botManager.BotAddCommand(team);
+                didAddBot |= botManager.BotAddCommand(team);
+        // Bots only get a team after `player_connect`, and no other event tells they connected.
+        if (didAddBot)
+            Rules.SynchronizeBots();
         return HookResult.Stop;
     }
 }

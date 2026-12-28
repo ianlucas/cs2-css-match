@@ -33,10 +33,14 @@ public class KnifeRoundState : StartedMatchState
         PlayerHelper.ClearClans();
     }
 
-    private static RoundEndReason? DecideWinner()
+    private static RoundEndReason? DecideWinner(uint originalReason)
     {
-        // A forfeit ends the match, instead of the knife round.
-        if (Rules.Teams.Any(t => t.IsSurrendered))
+        // A forfeit ends the match, instead of the knife round. And if everyone left and someone is back,
+        // the round is played again.
+        if (
+            Rules.Teams.Any(t => t.IsSurrendered)
+            || (RoundEndReason)originalReason == RoundEndReason.GameCommencing
+        )
             return null;
         var winner = EntityHelper.GetGameRules()?.DetermineWinnerBySurvival();
         if (winner == null)
@@ -66,14 +70,14 @@ public class KnifeRoundState : StartedMatchState
 
     public HookResult OnTerminateRoundWindowsPre(DynamicHook hook)
     {
-        if (DecideWinner() is RoundEndReason reason)
+        if (DecideWinner(hook.GetParam<uint>(2)) is RoundEndReason reason)
             hook.SetParam(2, (uint)reason);
         return HookResult.Continue;
     }
 
     public HookResult OnTerminateRoundLinuxPre(DynamicHook hook)
     {
-        if (DecideWinner() is RoundEndReason reason)
+        if (DecideWinner(hook.GetParam<uint>(1)) is RoundEndReason reason)
             hook.SetParam(1, (uint)reason);
         return HookResult.Continue;
     }

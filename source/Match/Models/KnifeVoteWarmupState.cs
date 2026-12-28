@@ -64,6 +64,9 @@ public class KnifeVoteWarmupState : StartedMatchState
 
     private static void OnVote(CCSPlayerController? sender, KnifeRoundVote vote)
     {
+        // The other team may have forfeited the map already.
+        if (Rules.MapEndResult != null || Rules.Teams.Any(t => t.IsSurrendered))
+            return;
         // Only the leader of the winning team decides.
         var player = sender?.GetState();
         if (player != null && player == Rules.KnifeRoundWinner?.InGameLeader)

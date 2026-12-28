@@ -21,8 +21,11 @@ public static class EntityHelper
 
     public static IEnumerable<CCSPlayerPawn> GetAlivePawnsInTeam(CsTeam team)
     {
+        // It also finds the names that contain it, like `cs_player_controller`.
         return Utilities
             .FindAllEntitiesByDesignerName<CCSPlayerPawn>("player")
-            .Where(pawn => pawn.LifeState == 0 && pawn.TeamNum == (byte)team);
+            .Where(pawn =>
+                pawn.DesignerName == "player" && pawn.LifeState == 0 && pawn.TeamNum == (byte)team
+            );
     }
 }

@@ -39,6 +39,8 @@ public abstract class ActiveMatchState : BaseState
         Runtime.Log($"Map forfeited: loser={loser.Index}");
         Timers.ClearAll();
         loser.IsSurrendered = true;
+        foreach (var team in Rules.Teams)
+            team.ForfeitSide = team.CurrentTeam;
         EntityHelper
             .GetGameRules()
             ?.TerminateRound(
@@ -88,6 +90,14 @@ public abstract class ActiveMatchState : BaseState
         {
             Rules.FinishMap();
             gameRules.GamePhase = (int)GamePhase.GAMEPHASE_WARMUP_ROUND;
+        }
+        // If everyone left, the game starts the match over once someone is back, and in a warmup if this
+        // has a time.
+        else if (gameRules?.WarmupPeriod == false)
+        {
+            gameRules.WarmupPeriodStart = -1;
+            if (Rules.MapEndResult == null && Rules.State is LiveState { Round: > -1 })
+                gameRules.CompleteReset = false;
         }
         return HookResult.Continue;
     }

@@ -19,6 +19,7 @@ public static class ServerHelper
     public static void SetTeamName(CsTeam team, string name)
     {
         var index = team == CsTeam.CounterTerrorist ? 1 : 2;
-        Server.ExecuteCommand($"mp_teamname_{index} {name}");
+        // Quoted, as a `;` in the name would end the command and run what comes after it.
+        Server.ExecuteCommand($"mp_teamname_{index} \"{name.Replace("\"", "")}\"");
     }
 }

@@ -33,6 +33,10 @@ public class PlayerTeam(CsTeam initialTeam)
 
     public bool IsSurrendered = false;
 
+    // The side the team was on when the map was forfeited. The game then ends the match, and if it
+    // was the first round of a half, it goes back to telling the sides of the previous one.
+    public CsTeam? ForfeitSide = null;
+
     // When the team loses for being abandoned, in seconds. Null if someone is playing for it.
     public long? ForfeitsAt = null;
 
@@ -66,16 +70,19 @@ public class PlayerTeam(CsTeam initialTeam)
     public CsTeam CurrentTeam
     {
         get =>
-            EntityHelper.GetGameRules()?.AreTeamsPlayingSwitchedSides() == true
-                ? StartingTeam.Toggle()
-                : StartingTeam;
+            ForfeitSide
+            ?? (
+                EntityHelper.GetGameRules()?.AreTeamsPlayingSwitchedSides() == true
+                    ? StartingTeam.Toggle()
+                    : StartingTeam
+            );
     }
 
     public string ServerName =>
         Name == ""
             ? InGameLeader != null
                 ? $"team_{InGameLeader.Name}"
-                : "\"\""
+                : ""
             : Name;
 
     public string DisplayName =>
@@ -110,6 +117,7 @@ public class PlayerTeam(CsTeam initialTeam)
         Name = "";
         HasRequestedUnpause = false;
         IsSurrendered = false;
+        ForfeitSide = null;
         ForfeitsAt = null;
         SeriesScore = 0;
         Stats = new();
